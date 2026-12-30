@@ -1,0 +1,246 @@
+import AppKit
+import AVFoundation
+import Network
+
+// Beam Receiver. Usage: BeamReceiver [--port 5555] [--screen N]
+// Keys: Cmd+F fullscreen, F fit/fill, Cmd+Q quit.
+var listenPort: UInt16 = 5555
+var screenIndex: Int? = nil
+let argv = CommandLine.arguments
+if let i = argv.firstIndex(of: "--port"), i + 1 < argv.count, let p = UInt16(argv[i + 1]) { listenPort = p }
+if let i = argv.firstIndex(of: "--screen"), i + 1 < argv.count { screenIndex = Int(argv[i + 1]) }
+
+let bgColor = NSColor(calibratedRed: 0.043, green: 0.063, blue: 0.125, alpha: 1)
+let mutedColor = NSColor(calibratedRed: 0.60, green: 0.65, blue: 0.77, alpha: 1)
+let accentColor = NSColor(calibratedRed: 0.31, green: 0.55, blue: 1.0, alpha: 1)
+
+func localIPs() -> String {
+    var res: [String] = []
+    var ifa: UnsafeMutablePointer<ifaddrs>?
+    getifaddrs(&ifa)
+    var p = ifa
+    while let c = p {
+        let f = c.pointee
+        if f.ifa_addr.pointee.sa_family == UInt8(AF_INET) {
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            getnameinfo(f.ifa_addr, socklen_t(f.ifa_addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            let ip = String(cString: host)
+            if !ip.hasPrefix("127.") { res.append(ip) }
+        }
+        p = f.ifa_next
+    }
+    freeifaddrs(ifa)
+    return res.joined(separator: " / ")
+}
+
+func label(_ s: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) -> NSTextField {
+    let t = NSTextField(labelWithString: s)
+    t.font = .systemFont(ofSize: size, weight: weight)
+    t.textColor = color
+    t.alignment = .center
+    return t
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    var layer: AVSampleBufferDisplayLayer!
+    var feeder: H264Feeder!
+    var audio: AudioPlayer!
+    var listener: NWListener!
+    var waiting: NSView!
+    var subtitle: NSTextField!
+    var debug: NSTextField!
+    var videoCount = 0, audioCount = 0
+    let deviceName = Host.current().localizedName ?? "Mac"
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let screens = NSScreen.screens
+        for (i, s) in screens.enumerated() {
+            print("screen \(i): \(s.localizedName) \(Int(s.frame.width))x\(Int(s.frame.height))")
+        }
+        let screen = screenIndex.flatMap { $0 < screens.count ? screens[$0] : nil } ?? NSScreen.main ?? screens[0]
+
+        window = NSWindow(contentRect: screen.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                          backing: .buffered, defer: false, screen: screen)
+        window.title = "Beam Receiver"
+        window.backgroundColor = bgColor
+        window.collectionBehavior = [.fullScreenPrimary]
+        let view = NSView(frame: window.contentLayoutRect)
+        view.wantsLayer = true
+        layer = AVSampleBufferDisplayLayer()
+        layer.videoGravity = .resizeAspect
+        layer.backgroundColor = NSColor.black.cgColor
+        layer.frame = view.bounds
+        layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        view.layer!.addSublayer(layer)
+
+        buildWaitingScreen(in: view)
+        debug = label("", 14, .regular, mutedColor)
+        debug.frame = NSRect(x: 16, y: 12, width: 500, height: 20)
+        debug.alignment = .left
+        debug.autoresizingMask = [.maxXMargin, .maxYMargin]
+        view.addSubview(debug)
+
+        window.contentView = view
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+        feeder = H264Feeder(layer: layer)
+        audio = AudioPlayer()
+        installKeys()
+        startListening()
+    }
+
+    func buildWaitingScreen(in view: NSView) {
+        waiting = NSView(frame: view.bounds)
+        waiting.wantsLayer = true
+        waiting.layer?.backgroundColor = bgColor.cgColor
+        waiting.autoresizingMask = [.width, .height]
+
+        // Logo with expanding "broadcast" rings behind it.
+        let logoBox = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 320))
+        logoBox.wantsLayer = true
+        logoBox.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        logoBox.heightAnchor.constraint(equalToConstant: 320).isActive = true
+        let center = CGPoint(x: 160, y: 160)
+        for i in 0..<3 {
+            let ring = CAShapeLayer()
+            ring.bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+            ring.position = center
+            ring.path = CGPath(ellipseIn: ring.bounds, transform: nil)
+            ring.fillColor = nil
+            ring.strokeColor = accentColor.cgColor
+            ring.lineWidth = 3
+            ring.opacity = 0
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.75; grow.toValue = 1.6
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.7; fade.toValue = 0.0
+            let g = CAAnimationGroup()
+            g.animations = [grow, fade]
+            g.duration = 2.6
+            g.repeatCount = .infinity
+            g.beginTime = CACurrentMediaTime() + Double(i) * 0.87
+            g.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ring.add(g, forKey: "pulse")
+            logoBox.layer?.addSublayer(ring)
+        }
+        let logo = CALayer()
+        logo.bounds = CGRect(x: 0, y: 0, width: 140, height: 140)
+        logo.position = center
+        logo.contents = NSApp.applicationIconImage
+        logo.contentsGravity = .resizeAspect
+        let breathe = CABasicAnimation(keyPath: "transform.scale")
+        breathe.fromValue = 1.0; breathe.toValue = 1.07
+        breathe.duration = 1.4
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        logo.add(breathe, forKey: "breathe")
+        logoBox.layer?.addSublayer(logo)
+        let icon = logoBox
+        let title = label("Beam", 72, .bold, .white)
+        subtitle = label("Waiting for your phone...", 26, .medium, accentColor)
+        let me = label("\(deviceName)  \u{2022}  \(localIPs())", 20, .regular, mutedColor)
+        let hint = label("Open Beam on your phone and tap this Mac.\nCmd+F fullscreen   \u{2022}   F fit / fill", 16, .regular, mutedColor)
+
+        let stack = NSStackView(views: [icon, title, subtitle, me, hint])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.setCustomSpacing(30, after: me)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        waiting.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: waiting.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: waiting.centerYAnchor),
+        ])
+        view.addSubview(waiting)
+        // Gentle fade-in of the welcome screen at launch.
+        waiting.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.8; self.waiting.animator().alphaValue = 1 }
+    }
+
+    func showWaiting(_ show: Bool) {
+        if show {
+            waiting.isHidden = false
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.35; self.waiting.animator().alphaValue = 1 }
+        } else {
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; self.waiting.animator().alphaValue = 0 },
+                                                 completionHandler: { self.waiting.isHidden = true })
+        }
+    }
+
+    func installKeys() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self = self else { return e }
+            let key = e.charactersIgnoringModifiers?.lowercased() ?? ""
+            if key == "f" && e.modifierFlags.contains(.command) { self.window.toggleFullScreen(nil); return nil }
+            if key == "q" && e.modifierFlags.contains(.command) { NSApp.terminate(nil); return nil }
+            if key == "f" {
+                self.layer.videoGravity = self.layer.videoGravity == .resizeAspect ? .resizeAspectFill : .resizeAspect
+                return nil
+            }
+            return e
+        }
+    }
+
+    func startListening() {
+        listener = try! NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: listenPort)!)
+        listener.service = NWListener.Service(name: "Beam - \(deviceName)", type: "_beam._tcp")  // Bonjour
+        listener.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        listener.start(queue: .main)
+    }
+
+    /// Packet: [u32 length][u8 type][payload]. type 0 = H.264 Annex-B, 1 = PCM audio.
+    func accept(_ c: NWConnection) {
+        c.start(queue: .global(qos: .userInteractive))
+        videoCount = 0; audioCount = 0
+        DispatchQueue.main.async {
+            self.showWaiting(false)
+            var secs = 0
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
+                secs += 1
+                self.debug.stringValue = "video \(self.videoCount)   audio \(self.audioCount)"
+                if secs >= 8 { self.debug.stringValue = ""; t.invalidate() }
+            }
+        }
+        var buf = Data()
+        func readMore() {
+            c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
+                guard let self = self else { return }
+                if let d = data { buf.append(d) }
+                while buf.count >= 4 {
+                    let s = buf.startIndex
+                    let len = buf[s..<(s + 4)].reduce(0) { ($0 << 8) | Int($1) }
+                    if buf.count < 4 + len { break }
+                    if len >= 1 {
+                        let type = buf[s + 4]
+                        let payload = Data(buf[(s + 5)..<(s + 4 + len)])
+                        if type == 0 { self.videoCount += 1; self.feeder.feed(payload) }
+                        else if type == 1 { self.audioCount += 1; self.audio.feed(payload) }
+                    }
+                    buf = Data(buf.dropFirst(4 + len))
+                }
+                if done || err != nil {
+                    DispatchQueue.main.async {
+                        self.subtitle.stringValue = "Disconnected. Waiting for your phone..."
+                        self.showWaiting(true)
+                    }
+                    return
+                }
+                readMore()
+            }
+        }
+        readMore()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.activate(ignoringOtherApps: true)
+app.run()

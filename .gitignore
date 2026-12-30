@@ -1,0 +1,16 @@
+# Build output
+android/build/
+android/*/build/
+android/.gradle/
+android/.idea/
+android/local.properties
+*.iml
+.DS_Store
+
+# Mac build output
+mac/build/
+mac/*.app
+mac/Beam.iconset/
+
+# Binaries go to GitHub Releases, not git
+release/
