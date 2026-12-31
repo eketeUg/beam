@@ -91,16 +91,22 @@ Get the files from the [Releases page](https://github.com/eketeUg/beam/releases/
 |---|---|---|
 | `Beam-phone.apk` | Your Android phone | The sender. Shows the screen list and the casting controls. |
 | `Beam-TV.apk` | Android TV, Google TV, Fire TV stick, any Android box | The receiver for a TV or monitor. |
-| `Beam-Receiver-mac.zip` | MacBook, iMac, Mac mini | The receiver for a Mac and its monitors. Apple silicon and Intel. |
+| `Beam.dmg` | MacBook, iMac, Mac mini | The receiver for a Mac and its monitors, as a drag-to-install disk image. Apple silicon and Intel. |
+| `Beam-Receiver-mac.zip` | Mac | The same Mac app as a zip. `install.sh` uses it. |
+| `SHA256SUMS` | Checking downloads | Checksums of the files above. |
 
-> The Android files are **debug-signed** builds, and the Mac app is **ad-hoc signed** (not notarized). Your phone and Mac will warn you the first time. See [Install](#install) for the exact steps.
+> The Android files are **debug-signed** builds. The Mac app is **ad-hoc signed** and not notarized by Apple, so macOS warns you if you download it in a browser. The [one-line installer](#install-on-the-mac) avoids that warning.
 
 ## Quick start
 
 **Cast to a Mac**
 
-1. Unzip `Beam-Receiver-mac.zip`. Drag **Beam Receiver** to Applications.
-2. Right-click it, choose **Open**, then **Open** again. You only do this once.
+1. Install the Mac app. The easiest way, with no warning, is to paste this into Terminal:
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/eketeUg/beam/main/install.sh | sh
+   ```
+   Or use `Beam.dmg` (see [Install on the Mac](#install-on-the-mac)).
+2. Open **Beam Receiver**.
 3. Install `Beam-phone.apk` on your phone.
 4. Put the phone and the Mac on the same Wi-Fi.
 5. Open Beam on the phone. Your Mac shows up as a card. Tap it.
@@ -252,9 +258,32 @@ Pick one way:
 
 ### Install on the Mac
 
-1. Unzip `Beam-Receiver-mac.zip`. Drag **Beam Receiver.app** to Applications.
-2. The first time, **right-click, Open, Open**. macOS blocks double-click on apps that are not notarized. If it still refuses, go to System Settings, Privacy and Security, and click **Open Anyway**.
-3. If macOS asks to allow incoming network connections, click **Allow**. If asked for Local Network access, allow it.
+Pick one way.
+
+**A. One line in Terminal (no warning)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/eketeUg/beam/main/install.sh | sh
+```
+
+The [script](install.sh) is short, so read it first if you like. It:
+
+1. downloads `Beam-Receiver-mac.zip` and `SHA256SUMS` from the latest release,
+2. stops if the zip does not match its checksum,
+3. quits a running Beam Receiver, and copies the new one to `/Applications`.
+
+Run the same line again to update. macOS shows no warning, because files downloaded with `curl` are not marked as "downloaded from the internet". The checksum catches a broken download. It cannot catch a release that was replaced on GitHub, so only run installers from projects you trust.
+
+**B. Disk image**
+
+1. Download `Beam.dmg` and open it.
+2. Drag **Beam Receiver** onto the **Applications** folder next to it.
+3. Open Beam Receiver. macOS says it *could not verify* the app. Click **Done**, not Move to Bin.
+4. Open **System Settings, Privacy & Security**. Scroll down and click **Open Anyway** next to "Beam Receiver was blocked". Enter your password and click **Open Anyway** again.
+
+You do this once. On older macOS (14 and earlier), right-click the app and choose **Open** instead.
+
+**After installing:** if macOS asks to allow incoming network connections, click **Allow**. If asked for Local Network access, allow it.
 
 ## Troubleshooting
 
@@ -288,8 +317,8 @@ On the Mac press `F` to switch between fit and fill.
 **Video stutters.**
 Move closer to the router, use 5 GHz Wi-Fi, or switch to USB mode. Casting 60 fps at 12 Mbit/s needs a stable network.
 
-**The Mac shows "damaged" or "cannot be opened".**
-The app is not notarized. Right-click, Open. Or in Terminal: `xattr -dr com.apple.quarantine "/Applications/Beam Receiver.app"`.
+**The Mac says "could not verify", "damaged" or "cannot be opened".**
+The app is not notarized by Apple. Click **Done**, then **System Settings, Privacy & Security, Open Anyway**. Or install with the [one-line installer](#install-on-the-mac), which avoids the warning. Or, if you already have the app, run this once in Terminal: `xattr -dr com.apple.quarantine "/Applications/Beam Receiver.app"`.
 
 **The TV shows nothing after the logo screen.**
 Check that the decoder started: the welcome screen shows "Decoder error" if it did not. Report it with your TV model.
@@ -304,7 +333,7 @@ Turn on USB debugging, plug in, and accept the prompt on the phone. Run `adb dev
 - **One phone at a time.** A new paired phone connecting replaces the old one on the screen.
 - **Wi-Fi only on the same network.** There is no internet relay.
 - **Debug-signed Android builds.** Not on Google Play yet.
-- **Mac app is not notarized.** Needs the right-click, Open step.
+- **Mac app is not notarized.** The DMG needs the Open Anyway step once. The one-line installer does not.
 - **Delay.** Typical delay is low enough for videos, but not tuned for competitive gaming.
 
 ## Privacy and security
@@ -431,6 +460,7 @@ beam/
 |-- README.md
 |-- LICENSE
 |-- usb.sh                       USB mode: adb reverse
+|-- install.sh                   one-line Mac installer (checks SHA256SUMS)
 |-- .github/workflows/build.yml  CI: tests, builds, releases
 |-- docs/
 |   |-- icon.png                 logo
@@ -442,6 +472,7 @@ beam/
 |   |   |-- H264Feeder.swift     Annex-B to CMSampleBuffer, display layer
 |   |   `-- AudioPlayer.swift    PCM playback with AVAudioEngine
 |   |-- make_app.sh              builds the universal "Beam Receiver.app"
+|   |-- make_dmg.sh              builds Beam.dmg (app + Applications shortcut)
 |   |-- make_icon.py             draws the icon, makes Beam.icns
 |   |-- snapshot.sh              saves the welcome screen as a PNG
 |   `-- test_interop.sh          Swift receiver vs Kotlin phone test
@@ -476,6 +507,7 @@ Needs Xcode command line tools (`xcode-select --install`).
 ```sh
 cd mac
 ./make_app.sh           # builds "Beam Receiver.app" (Apple silicon + Intel)
+./make_dmg.sh           # optional: builds build/Beam.dmg
 open "Beam Receiver.app"
 ```
 
@@ -510,7 +542,7 @@ git tag v0.3.0
 git push origin v0.3.0
 ```
 
-CI then publishes a GitHub Release with `Beam-phone.apk`, `Beam-TV.apk` and `Beam-Receiver-mac.zip`.
+CI then publishes a GitHub Release with `Beam-phone.apk`, `Beam-TV.apk`, `Beam.dmg`, `Beam-Receiver-mac.zip` and `SHA256SUMS`. The one-line installer always takes the newest release.
 
 CI builds are signed with a CI debug key, which differs from a local debug key. To move between a local build and a CI build of the same app, uninstall the old one first.
 
