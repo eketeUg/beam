@@ -1,18 +1,67 @@
 name: Build
 
-# Every push and pull request: test the protocol, build both APKs and the Mac app.
-# A tag like v0.3.0: also publish a GitHub Release with the three files.
+# Push to main and pull requests: test the protocol, build both APKs and the Mac app.
+# A tag like v0.3.0: also publish a GitHub Release.
+#
+# Speed: GitHub's macOS machines are few, so the Mac job can wait a long time for one.
+#   - Changes to only docs (README, docs/, *.md) run nothing.
+#   - A newer run on the same branch cancels the older one.
+#   - The Mac job runs only when Mac code, the shared protocol, the installer or this file changed.
+#     Tags and manual runs always build everything.
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  # Never cancel a release build.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.f.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          mac=true
+          if [ "$EVENT" = pull_request ]; then
+            base="$(git merge-base "origin/$BASE_REF" HEAD)"
+          elif [ "$EVENT" = push ] && case "$REF" in refs/heads/*) true;; *) false;; esac \
+               && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$' && git cat-file -e "$BEFORE" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base=""   # tags, manual runs, new branches: build everything
+          fi
+          if [ -n "$base" ]; then
+            if git diff --name-only "$base" HEAD | grep -qE '^(mac/|android/core/|install\.sh$|\.github/workflows/)'; then
+              mac=true
+            else
+              mac=false
+            fi
+            echo "Changed files:"; git diff --name-only "$base" HEAD
+          fi
+          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
+
   android:
     name: Android (phone + TV)
     runs-on: ubuntu-latest
@@ -57,9 +106,10 @@ jobs:
 
   mac:
     name: Mac receiver
-    needs: android
+    needs: [changes, android]
+    if: needs.changes.outputs.mac == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
