@@ -42,7 +42,7 @@
 8. [Use it on a monitor or TV](#use-it-on-a-monitor-or-tv)
 9. [Controls](#controls)
 10. [Requirements](#requirements)
-11. [Install](#install)
+11. [Install](#install) and [Updates](#updates)
 12. [Troubleshooting](#troubleshooting)
 13. [Limits you should know](#limits-you-should-know)
 14. [Privacy and security](#privacy-and-security)
@@ -291,6 +291,22 @@ Run the same line again to update. macOS shows no warning, because files downloa
 You do this once. On older macOS (14 and earlier), right-click the app and choose **Open** instead.
 
 **After installing:** if macOS asks to allow incoming network connections, click **Allow**. If asked for Local Network access, allow it.
+
+## Updates
+
+Every Beam app checks GitHub for a newer release each time it opens. When one is out, a banner says **Beam 0.x.y is out** with an **Update** button.
+
+| App | Where the banner is | Update button does |
+|---|---|---|
+| Phone | Under the Beam title | Downloads `Beam-phone.apk`, checks it, opens Android's installer |
+| TV | Top right of the welcome screen (use the remote's arrows) | Downloads `Beam-TV.apk`, checks it, opens the installer |
+| Mac | Top right of the welcome screen (or Cmd+U) | Downloads the zip, checks it, swaps in the new app, reopens it |
+
+Each download is checked against the release's `SHA256SUMS`. On Android it must also be signed with the same key as the app you have, or Beam refuses it. Only files from this repository's releases are used.
+
+The first time on Android, Beam asks you to allow **Install unknown apps** for Beam. Turn it on, go back, and tap **Update** again. Android still asks you to confirm each install.
+
+**Moving to 0.4.0 from an older version:** versions before 0.4.0 were signed with a different key on every build. Uninstall Beam (and Beam TV) once, then install 0.4.0 from the [Releases page](https://github.com/eketeUg/beam/releases/latest). From then on, updates install over the old app.
 
 ## Troubleshooting
 
@@ -548,16 +564,29 @@ If `services.gradle.org` is blocked on your network, download the Gradle distrib
 
 [GitHub Actions](.github/workflows/build.yml) runs both tests on every push and pull request. It also builds both APKs and the universal Mac app, and keeps them as downloadable build artifacts.
 
-**Make a release:** push a tag that starts with `v`.
+**Make a release:**
 
-```sh
-git tag v0.3.0
-git push origin v0.3.0
-```
+1. Put the new version in the [`VERSION`](VERSION) file (for example `0.4.1`) and merge it.
+2. Push a tag with the same version:
+   ```sh
+   git tag v0.4.1
+   git push origin v0.4.1
+   ```
 
-CI then publishes a GitHub Release with `Beam-phone.apk`, `Beam-TV.apk`, `Beam.dmg`, `Beam-Receiver-mac.zip` and `SHA256SUMS`. The one-line installer always takes the newest release.
+CI builds all apps with that version and publishes a GitHub Release with `Beam-phone.apk`, `Beam-TV.apk`, `Beam.dmg`, `Beam-Receiver-mac.zip` and `SHA256SUMS`. Installed apps then offer the update. The version must go up every release, or Android refuses the update.
 
-CI builds are signed with a CI debug key, which differs from a local debug key. To move between a local build and a CI build of the same app, uninstall the old one first.
+### Signing key
+
+Android apps are signed with one fixed key, so new versions install over old ones.
+
+| Where | What |
+|---|---|
+| Your Mac | `~/.beam-signing/beam-release.jks` and `keystore.properties` (password) |
+| GitHub | repository secrets `BEAM_KEYSTORE_B64` and `BEAM_KEYSTORE_PASSWORD` |
+
+Local builds use the key in `~/.beam-signing` when it is there. Without it they use the normal debug key. CI refuses to publish a release without the key secrets.
+
+**Back up `~/.beam-signing` somewhere safe and private.** If the key is lost, no future version can update installed apps: everyone would have to uninstall and reinstall. Never commit it to the repository.
 
 ## Roadmap
 

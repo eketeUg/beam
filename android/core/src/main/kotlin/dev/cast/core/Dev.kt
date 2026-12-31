@@ -20,6 +20,14 @@ fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "selftest" -> selfTest()
         "client" -> client(args[1], args[2].toInt(), args[3], File(args[4]), args)
+        "latest" -> {   // live check against GitHub: latest [download NAME DEST]
+            val l = Releases.fetchLatest() ?: run { println("no release found"); exitProcess(1) }
+            println("latest ${l.version}  files: ${l.assets.keys.sorted()}")
+            if (args.size >= 4 && args[1] == "download") {
+                Releases.download(l, args[2], File(args[3]))
+                println("downloaded ${args[2]} and the checksum matches")
+            }
+        }
         else -> { println("usage: selftest | client HOST PORT CODE|- STATEDIR [flood COUNT SIZE]"); exitProcess(2) }
     }
 }
@@ -132,6 +140,23 @@ private fun selfTest() {
         val order = generateSequence { sq.take(10) }.map { it.data[0].toInt() }.toList()
         check(order == listOf(1, 103, 104, 105, 8), "headers first, then audio, then the key frame (got $order)")
     }
+
+    // 9. update check
+    check(Releases.isNewer("v0.4.0", "0.3.1") && Releases.isNewer("1.0.0", "0.9.9") && Releases.isNewer("0.3.10", "0.3.9"),
+        "newer versions are found (0.3.10 beats 0.3.9)")
+    check(!Releases.isNewer("v0.3.0", "0.3.0") && !Releases.isNewer("0.2.9", "0.3.0") && !Releases.isNewer("nightly", "0.3.0"),
+        "same, older and unknown versions are not updates")
+    val json = """{"html_url":"https://github.com/eketeUg/beam/releases/tag/v0.4.0","tag_name":"v0.4.0","assets":[
+        {"name":"Beam-phone.apk","browser_download_url":"https://github.com/eketeUg/beam/releases/download/v0.4.0/Beam-phone.apk"},
+        {"name":"evil.apk","browser_download_url":"https://evil.example/Beam-TV.apk"},
+        {"name":"SHA256SUMS","browser_download_url":"https://github.com/eketeUg/beam/releases/download/v0.4.0/SHA256SUMS"}]}"""
+    val latest = Releases.parseLatest(json)
+    check(latest != null && latest.version == "0.4.0" && latest.url("Beam-phone.apk") != null && latest.url("SHA256SUMS") != null,
+        "release answer is read: version and file links")
+    check(latest!!.url("Beam-TV.apk") == null, "links to other sites are ignored")
+    val sums = "ab12  Beam-phone.apk\nCD34 *Beam-TV.apk\n"
+    check(Releases.checksumFor(sums, "Beam-phone.apk") == "ab12" && Releases.checksumFor(sums, "Beam-TV.apk") == "cd34"
+        && Releases.checksumFor(sums, "Beam.dmg") == null, "checksum lines are read")
 
     println("all checks passed")
     exitProcess(0)

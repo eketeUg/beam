@@ -3,6 +3,10 @@
 set -e
 cd "$(dirname "$0")"
 APP="Beam Receiver.app"
+# Version: BEAM_VERSION (CI passes the tag) or the VERSION file at the repo root.
+VERSION="$(printf '%s' "${BEAM_VERSION:-$(cat ../VERSION)}" | tr -d ' \n' | sed 's/^v//')"
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad version '$VERSION'"; exit 1; }
+BUILD="$(echo "$VERSION" | awk -F. '{ print $1 * 10000 + $2 * 100 + $3 }')"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Universal binary: Apple silicon + Intel.
@@ -12,7 +16,7 @@ swiftc -O -target x86_64-apple-macos12 Sources/CastReceiver/*.swift -o build/Bea
 lipo -create build/BeamReceiver-arm64 build/BeamReceiver-x86_64 -output "$APP/Contents/MacOS/BeamReceiver"
 [ -f Beam.icns ] || python3 make_icon.py
 cp Beam.icns "$APP/Contents/Resources/Beam.icns"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -22,8 +26,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>BeamReceiver</string>
   <key>CFBundleIconFile</key><string>Beam</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Beam receives your phone screen over your network.</string>
