@@ -63,7 +63,8 @@ Beam sends what is on your Android phone to a bigger screen, live, with sound.
 
 You can watch a video from your phone fullscreen on your MacBook, on an external monitor plugged into the MacBook, or on any TV or monitor that has an Android TV stick or box on its HDMI port.
 
-- **Video:** your whole phone screen, up to 1920 pixels on the long side, 60 frames per second, H.264 at 12 Mbit/s.
+- **Video:** your whole phone screen, up to 1920 pixels on the long side, 60 frames per second, H.264 at 8 Mbit/s.
+- **Stays live:** when Wi-Fi slows down, Beam skips old frames instead of falling behind.
 - **Sound:** the phone's media sound, 48 kHz stereo.
 - **Encrypted and paired:** every stream is encrypted with AES-256-GCM. A phone must type a pairing code once before a screen accepts it.
 - **Rotation:** turn the phone and the picture turns with it.
@@ -218,6 +219,7 @@ The phone keeps playing sound too. Turn the phone volume down if you only want s
 |---|---|
 | `Cmd+F` | Fullscreen on or off |
 | `F` | Switch between fit (black bars, nothing cut) and fill (no bars, edges cut) |
+| `S` | Show or hide live stats: frames per second, video Mbit/s, sound buffer, dropped sound, sound gaps |
 | `Cmd+Q` | Quit |
 
 ### Mac options
@@ -319,8 +321,13 @@ The app you are showing blocks screen capture (Netflix, Disney+, banking apps an
 **The picture is cut or has bars.**
 On the Mac press `F` to switch between fit and fill.
 
-**Video stutters.**
-Move closer to the router, use 5 GHz Wi-Fi, or switch to USB mode. Casting 60 fps at 12 Mbit/s needs a stable network.
+**Video stutters, lags or the sound crackles.**
+Press `S` on the Mac to see live stats.
+- *fps* well under 30 while the screen moves, or *sound gaps* going up: the network is too slow or uneven. Move closer to the router, use 5 GHz Wi-Fi, or switch to USB mode.
+- *sound dropped* going up: sound arrives faster than the Mac plays it. Beam drops a little to stay in sync. This is normal now and then.
+- If USB mode is smooth and Wi-Fi is not, the Wi-Fi is the cause.
+
+Beam keeps at most about 70 ms of video and 160 ms of sound waiting, and skips older media, so delay should never grow to seconds.
 
 **The Mac says "could not verify", "damaged" or "cannot be opened".**
 The app is not notarized by Apple. Click **Done**, then **System Settings, Privacy & Security, Open Anyway**. Or install with the [one-line installer](#install-on-the-mac), which avoids the warning. Or, if you already have the app, run this once in Terminal: `xattr -dr com.apple.quarantine "/Applications/Beam Receiver.app"`.

@@ -19,8 +19,8 @@ import kotlin.system.exitProcess
 fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "selftest" -> selfTest()
-        "client" -> client(args[1], args[2].toInt(), args[3], File(args[4]))
-        else -> { println("usage: selftest | client HOST PORT CODE|- STATEDIR"); exitProcess(2) }
+        "client" -> client(args[1], args[2].toInt(), args[3], File(args[4]), args)
+        else -> { println("usage: selftest | client HOST PORT CODE|- STATEDIR [flood COUNT SIZE]"); exitProcess(2) }
     }
 }
 
@@ -115,13 +115,30 @@ private fun selfTest() {
     check(synchronized(received) { received.size } == before, "tampered packet is dropped")
     s3.close()
 
-    // 8. five bad codes lock out nothing but rotate the code
+    // 8. send queue drops old media instead of building delay
+    run {
+        val sq = SendQueue(maxVideo = 4, maxAudio = 3)
+        sq.putVideo(byteArrayOf(1), key = false, config = true)           // headers
+        sq.putVideo(byteArrayOf(2), key = true, config = false)
+        for (i in 3..5) sq.putVideo(byteArrayOf(i.toByte()), key = false, config = false)
+        check(sq.droppedVideo == 0L, "send queue keeps frames while under the limit")
+        sq.putVideo(byteArrayOf(6), key = false, config = false)          // 5th waiting: over the limit
+        check(sq.droppedVideo == 5L && sq.wantKey, "backlog drops all waiting frames and asks for a key frame")
+        sq.putVideo(byteArrayOf(7), key = false, config = false)
+        check(sq.droppedVideo == 6L, "frames before the next key frame are skipped")
+        sq.putVideo(byteArrayOf(8), key = true, config = false)
+        for (i in 1..5) sq.putAudio(byteArrayOf((100 + i).toByte()))
+        check(sq.droppedAudio == 2L, "audio keeps only the newest chunks")
+        val order = generateSequence { sq.take(10) }.map { it.data[0].toInt() }.toList()
+        check(order == listOf(1, 103, 104, 105, 8), "headers first, then audio, then the key frame (got $order)")
+    }
+
     println("all checks passed")
     exitProcess(0)
 }
 
 /** Fake phone for testing a real receiver (Mac app in headless mode). */
-private fun client(host: String, port: Int, codeArg: String, state: File) {
+private fun client(host: String, port: Int, codeArg: String, state: File, args: Array<String>) {
     state.mkdirs()
     val idFile = File(state, "phone-id")
     val phoneId = if (idFile.exists()) Crypto.unhex(idFile.readText().trim()) else Crypto.random(16).also { idFile.writeText(Crypto.hex(it)) }
@@ -137,6 +154,22 @@ private fun client(host: String, port: Int, codeArg: String, state: File) {
     catch (e: AuthException) { println("RESULT rejected reason=${e.reason}"); exitProcess(4) }
     r.newSavedKey?.let { File(state, "key-${Crypto.hex(r.receiverId)}").writeText(Crypto.hex(it)) }
     println("RESULT accepted paired=${r.newSavedKey != null}")
+    // Optional load test: client HOST PORT CODE STATE flood COUNT SIZE
+    if (args.size >= 8 && args[5] == "flood") {
+        val count = args[6].toInt()
+        val size = args[7].toInt()
+        val payload = ByteArray(size) { (it * 31).toByte() }
+        val bo = DataOutputStream(java.io.BufferedOutputStream(s.getOutputStream(), 1 shl 16))
+        val t0 = System.nanoTime()
+        for (i in 0 until count) Frames.write(bo, Proto.T_VIDEO, r.channel!!.seal(Proto.T_VIDEO, payload))
+        bo.flush()
+        // Wait until the receiver has read everything: it closes nothing, so ask it with one tiny frame and a pause.
+        val secs = (System.nanoTime() - t0) / 1e9
+        val mb = count.toDouble() * size * 8 / 1e6
+        println("RESULT flood sent %d x %d bytes in %.2f s = %.1f Mbit/s".format(count, size, secs, mb / secs))
+        s.close()
+        return
+    }
     for (i in 0 until 5) Frames.write(out, Proto.T_AUDIO, r.channel!!.seal(Proto.T_AUDIO, ByteArray(3840) { (it + i).toByte() }))
     for (i in 0 until 3) Frames.write(out, Proto.T_VIDEO, r.channel!!.seal(Proto.T_VIDEO, ByteArray(500)))
     // A tampered packet must be refused by the receiver.

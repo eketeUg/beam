@@ -375,7 +375,7 @@ class TvActivity : Activity() {
 
     /** Plays PCM on its own thread so slow audio never blocks video. */
     private inner class AudioOut {
-        private val queue = LinkedBlockingQueue<ByteArray>(25)
+        private val queue = LinkedBlockingQueue<ByteArray>(8)   // at most 160 ms waiting
         @Volatile private var open = true
         private val track: AudioTrack
         init {
@@ -396,7 +396,8 @@ class TvActivity : Activity() {
                 }
             }
         }
-        fun feed(d: ByteArray) { queue.offer(d) }   // full queue: drop, stay live
+        // Full queue: drop the OLDEST chunk, so sound stays live instead of running late.
+        fun feed(d: ByteArray) { while (!queue.offer(d)) queue.poll() }
         fun release() {
             open = false
             try { track.stop() } catch (_: Exception) {}
