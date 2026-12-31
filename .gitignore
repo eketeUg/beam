@@ -12,5 +12,10 @@ mac/build/
 mac/*.app
 mac/Beam.iconset/
 
+# Signing keys never go in git (they live in ~/.beam-signing and GitHub secrets)
+*.jks
+*.keystore
+keystore.properties
+
 # Binaries go to GitHub Releases, not git
 release/

@@ -42,6 +42,7 @@ class TvActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var overlay: FrameLayout
     private lateinit var content: LinearLayout
+    private val updater by lazy { dev.cast.update.Updater(this, "Beam-TV.apk") }
     private lateinit var codeView: TextView
     private lateinit var auth: ServerAuth
     @Volatile private var code = Crypto.newCode()
@@ -127,11 +128,16 @@ class TvActivity : Activity() {
                 if (content.scaleX != s) { content.scaleX = s; content.scaleY = s }
             }
         }
+        // Update banner, top right of the welcome screen. Reach it with the remote's arrows.
+        overlay.addView(updater.banner, FrameLayout.LayoutParams((420 * sp).toInt(), -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = (24 * sp).toInt(); marginEnd = (24 * sp).toInt()
+        })
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(this@TvActivity.overlay, FrameLayout.LayoutParams(-1, -1))
         })
+        updater.check()
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) { surface = h.surface }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}

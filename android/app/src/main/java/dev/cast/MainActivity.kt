@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var discovery: NsdManager.DiscoveryListener? = null
     private val seen = HashSet<String>()
     private val ui by lazy { Handler(mainLooper) }
+    private val updater by lazy { dev.cast.update.Updater(this, "Beam-phone.apk") }
     private var pulse: android.animation.ObjectAnimator? = null
 
     private lateinit var devices: LinearLayout
@@ -130,6 +131,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(44), dp(20), dp(28))
             addView(header)
+            addView(updater.banner, Ui.lp(c, 16))
             addView(errorText, Ui.lp(c, 16))
             addView(castCard, Ui.lp(c, 20))
             addView(findCard, Ui.lp(c, 20))
@@ -148,6 +150,7 @@ class MainActivity : Activity() {
 
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO), 1)
         findScreens()
+        updater.check()
         ui.post(object : Runnable {
             override fun run() { refresh(); ui.postDelayed(this, 500) }
         })

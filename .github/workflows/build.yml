@@ -53,7 +53,7 @@ jobs:
             base=""   # tags, manual runs, new branches: build everything
           fi
           if [ -n "$base" ]; then
-            if git diff --name-only "$base" HEAD | grep -qE '^(mac/|android/core/|install\.sh$|\.github/workflows/)'; then
+            if git diff --name-only "$base" HEAD | grep -qE '^(mac/|android/core/|VERSION$|\.github/workflows/)'; then
               mac=true
             else
               mac=false
@@ -82,9 +82,39 @@ jobs:
         working-directory: android
         run: gradle :core:run --args="selftest"
 
+      # The fixed release key lives in repo secrets. Without it (forks, PRs from others) the
+      # build still works but is signed with a throwaway debug key, and the release job refuses it.
+      - name: Signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.BEAM_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/beam-release.jks"
+            echo "BEAM_KEYSTORE=$RUNNER_TEMP/beam-release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No BEAM_KEYSTORE_B64 secret: APKs use a debug key and cannot update installed copies."
+          fi
+
       - name: Build APKs and the protocol test client
         working-directory: android
-        run: gradle :app:assembleDebug :tv:assembleDebug :core:installDist
+        env:
+          BEAM_KEYSTORE_PASSWORD: ${{ secrets.BEAM_KEYSTORE_PASSWORD }}
+          BEAM_KEY_ALIAS: beam
+          BEAM_KEY_PASSWORD: ${{ secrets.BEAM_KEYSTORE_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          V=""
+          case "$GITHUB_REF" in refs/tags/v*) V="-PbeamVersion=$TAG" ;; esac
+          gradle $V :app:assembleRelease :tv:assembleRelease :core:installDist
+
+      - name: Releases must be signed with the Beam key
+        if: startsWith(github.ref, 'refs/tags/v') && steps.key.outputs.signed != 'true'
+        run: |
+          echo "::error::Add the BEAM_KEYSTORE_B64 and BEAM_KEYSTORE_PASSWORD secrets before releasing."
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -95,8 +125,8 @@ jobs:
       - name: Collect
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/Beam-phone.apk
-          cp android/tv/build/outputs/apk/debug/tv-debug.apk out/Beam-TV.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/Beam-phone.apk
+          cp android/tv/build/outputs/apk/release/tv-release.apk out/Beam-TV.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -125,7 +155,11 @@ jobs:
 
       - name: Build universal app (Apple silicon + Intel)
         working-directory: mac
-        run: ./make_app.sh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) export BEAM_VERSION="$TAG" ;; esac
+          ./make_app.sh
 
       - name: Interop test (Swift receiver vs Kotlin phone)
         run: |

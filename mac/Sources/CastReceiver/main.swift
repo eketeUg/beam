@@ -8,7 +8,7 @@ import Network
 var listenPort: UInt16 = 47555  // not 5555: adb uses that
 var screenIndex: Int? = nil
 let argv = CommandLine.arguments
-let headless = argv.contains("--headless")
+let headless = argv.contains("--headless") || argv.contains("--update-dry-run")
 if let i = argv.firstIndex(of: "--port"), i + 1 < argv.count, let p = UInt16(argv[i + 1]) { listenPort = p }
 if let i = argv.firstIndex(of: "--screen"), i + 1 < argv.count { screenIndex = Int(argv[i + 1]) }
 
@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var subtitle: NSTextField!
     var codeLabel: NSTextField!
     var debug: NSTextField!
+    let updater = Updater()
     let store = PairingStore()
     var activeConnection: NWConnection?
     var videoCount = 0, audioCount = 0, videoBytes = 0
@@ -63,6 +64,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let deviceName = Host.current().localizedName ?? "Mac"
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // --update-dry-run: check GitHub, download + verify + unpack the update, replace nothing, quit.
+        if argv.contains("--update-dry-run") {
+            updater.dryRun = true
+            updater.onStatus = { s in
+                log("UPDATE \(s)")
+                if s.hasPrefix("DRYRUN") || s.hasPrefix("Update failed") { NSApp.terminate(nil) }
+            }
+            log("UPDATE current \(updater.currentVersion ?? "none")")
+            updater.check { [weak self] l in log("UPDATE found \(l.version)"); self?.updater.update() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600) { log("UPDATE timeout"); NSApp.terminate(nil) }
+            return
+        }
         if headless {
             log("CODE \(store.code)")
             startListening()
@@ -204,11 +217,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stack.centerXAnchor.constraint(equalTo: waiting.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: waiting.centerYAnchor),
         ])
+        addUpdateBanner()
         view.addSubview(waiting)
         // Gentle fade-in of the welcome screen at launch.
         waiting.alphaValue = 0
         NSAnimationContext.runAnimationGroup { $0.duration = 0.8; self.waiting.animator().alphaValue = 1 }
     }
+
+    /// Top-right banner on the welcome screen when a newer release exists.
+    func addUpdateBanner() {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor(calibratedRed: 0.106, green: 0.165, blue: 0.29, alpha: 1).cgColor
+        box.layer?.cornerRadius = 16
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = accentColor.cgColor
+        box.isHidden = true
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let title = label("", 16, .bold, .white)
+        let info = label("", 13, .regular, mutedColor)
+        title.alignment = .left; info.alignment = .left
+        let btn = NSButton(title: "Update", target: nil, action: nil)
+        btn.bezelStyle = .rounded
+        btn.keyEquivalent = "u"
+        btn.keyEquivalentModifierMask = [.command]
+        let texts = NSStackView(views: [title, info]); texts.orientation = .vertical; texts.alignment = .leading; texts.spacing = 2
+        let row = NSStackView(views: [texts, btn]); row.spacing = 16
+        row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 12)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(row)
+        waiting.addSubview(box)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: box.leadingAnchor), row.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            row.topAnchor.constraint(equalTo: box.topAnchor), row.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            box.topAnchor.constraint(equalTo: waiting.topAnchor, constant: 24),
+            box.trailingAnchor.constraint(equalTo: waiting.trailingAnchor, constant: -24),
+        ])
+        updater.onStatus = { info.stringValue = $0 }
+        btn.target = self
+        btn.action = #selector(updateNow)
+        updater.check { [weak self] l in
+            title.stringValue = "Beam \(l.version) is out"
+            info.stringValue = "You have \(self?.updater.currentVersion ?? "?"). Click Update (Cmd+U)."
+            box.isHidden = false
+        }
+    }
+
+    @objc func updateNow() { updater.update() }
 
     func showWaiting(_ show: Bool) {
         guard waiting != nil else { return }

@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val signing = rootProject.extra["beamSigning"] as java.util.Properties?
+
 android {
     namespace = "dev.cast"
     compileSdk = 34
@@ -10,8 +12,24 @@ android {
         applicationId = "app.beam"
         minSdk = 29          // Android 10: needed for audio capture
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = rootProject.extra["beamVersionCode"] as Int
+        versionName = rootProject.extra["beamVersionName"] as String
+    }
+    signingConfigs {
+        if (signing != null) create("beam") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
+    buildTypes {
+        // With the Beam key present, debug and release builds share it, so either can update the other.
+        getByName("debug") { if (signing != null) signingConfig = signingConfigs.getByName("beam") }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = if (signing != null) signingConfigs.getByName("beam") else signingConfigs.getByName("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,4 +40,5 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":updater"))
 }
