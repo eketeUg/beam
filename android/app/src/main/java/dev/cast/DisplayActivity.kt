@@ -43,6 +43,7 @@ class DisplayActivity : Activity() {
     private var picW = 16
     private var picH = 9
     private var lastMove = 0L
+    @Volatile private var macError: String? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -169,7 +170,7 @@ class DisplayActivity : Activity() {
                         val now = System.currentTimeMillis()
                         if (!ok && now - askedKey > 1000) { askedKey = now; send(Proto.T_KEYFRAME, ByteArray(0)) }
                     }
-                    Proto.T_DISPLAY_ERR -> setStatus(String(plain))
+                    Proto.T_DISPLAY_ERR -> { macError = String(plain); setStatus(macError) }
                 }
             }
         } catch (e: NeedsCode) {
@@ -178,7 +179,8 @@ class DisplayActivity : Activity() {
         } catch (e: AuthException) {
             setStatus("Wrong pairing code. Go back and try again.")
         } catch (e: Exception) {
-            if (alive) setStatus("Disconnected. Is Beam Receiver open on your Mac?")
+            // Keep the Mac's own reason (for example a missing permission) on screen.
+            if (alive) setStatus(macError ?: "Disconnected. Is Beam Receiver open on your Mac?")
         }
     }
 

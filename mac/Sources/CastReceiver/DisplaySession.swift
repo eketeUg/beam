@@ -87,7 +87,8 @@ final class DisplaySession: NSObject, SCStreamOutput, SCStreamDelegate {
             self.stream = nil
             if let e = self.encoder { VTCompressionSessionInvalidate(e) }
             self.encoder = nil
-            DispatchQueue.main.async {
+            // Short pause before hanging up, so an error message sent just before reaches the phone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.virtual = nil          // releasing it removes the virtual screen
                 self.log("DISPLAY stopped after \(self.frames) frames")
                 self.onEnd?()
