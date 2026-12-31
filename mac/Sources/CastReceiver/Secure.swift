@@ -12,6 +12,11 @@ enum Proto {
     static let rBadCode: UInt8 = 1
     static let rUnknown: UInt8 = 2
     static let rVersion: UInt8 = 4
+    // Phone as Mac display. See Proto in android/core/Crypto.kt.
+    static let tDisplayReq: UInt8 = 0x30
+    static let tTouch: UInt8 = 0x31
+    static let tKeyframe: UInt8 = 0x32
+    static let tDisplayErr: UInt8 = 0x34
     static let alphabet = Array("23456789ABCDEFGHJKMNPQRSTVWXYZ")
     static let codeLength = 8
 }
@@ -128,6 +133,8 @@ final class ServerSession {
     /// Set when too many wrong codes made the receiver pick a new one.
     private(set) var codeRotated = false
     private(set) var channel: SecureChannel?
+    /// Key for Mac -> phone frames (phone-as-display). Same as Crypto.displayKey in Kotlin.
+    private(set) var displayKey: Data?
     private var stage = 0
     private var phoneId = Data(), phonePub = Data(), nonce = Data(), saved: Data?
     private let eph = P256.KeyAgreement.PrivateKey()
@@ -174,7 +181,9 @@ final class ServerSession {
                 if mode == 0 { codeRotated = store.badTry() }
                 return .reject(mode == 1 ? Proto.rUnknown : Proto.rBadCode)
             }
-            channel = SecureChannel(hkdf32(authKey, salt: t, info: "beam session v2"))
+            let sessionKey = hkdf32(authKey, salt: t, info: "beam session v2")
+            channel = SecureChannel(sessionKey)
+            displayKey = hkdf32(sessionKey, salt: Data("beam-display".utf8), info: "beam display v2")
             ready = true
             stage = 2
             let newKey = mode == 0 ? hkdf32(authKey, salt: t, info: "beam ltk v2") : nil
@@ -183,5 +192,24 @@ final class ServerSession {
         default:
             return .drop
         }
+    }
+}
+
+/// AES-256-GCM for frames the Mac sends (phone-as-display). Counter nonce, packet type as
+/// authenticated data, output = ciphertext || 16-byte tag. Mirrors SecureChannel.seal in Kotlin.
+final class SealChannel {
+    private let key: SymmetricKey
+    private var counter: UInt64 = 0
+    init(_ k: Data) { key = SymmetricKey(data: k) }
+
+    /// Call from one queue only: the counter order must match the send order.
+    func seal(type: UInt8, _ plain: Data) -> Data? {
+        var nonce = Data(count: 4)
+        var c = counter.bigEndian
+        nonce.append(Data(bytes: &c, count: 8))
+        counter += 1
+        guard let n = try? AES.GCM.Nonce(data: nonce),
+              let box = try? AES.GCM.seal(plain, using: key, nonce: n, authenticating: Data([type])) else { return nil }
+        return box.ciphertext + box.tag
     }
 }

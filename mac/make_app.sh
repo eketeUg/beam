@@ -11,8 +11,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Universal binary: Apple silicon + Intel.
 mkdir -p build
-swiftc -O -target arm64-apple-macos12 Sources/CastReceiver/*.swift -o build/BeamReceiver-arm64
-swiftc -O -target x86_64-apple-macos12 Sources/CastReceiver/*.swift -o build/BeamReceiver-x86_64
+# macOS 13+: ScreenCaptureKit (phone as display). Bridge.h declares Apple's virtual display classes.
+H="-import-objc-header Sources/CastReceiver/Bridge.h"
+swiftc -O -target arm64-apple-macos13 $H Sources/CastReceiver/*.swift -o build/BeamReceiver-arm64
+swiftc -O -target x86_64-apple-macos13 $H Sources/CastReceiver/*.swift -o build/BeamReceiver-x86_64
 lipo -create build/BeamReceiver-arm64 build/BeamReceiver-x86_64 -output "$APP/Contents/MacOS/BeamReceiver"
 [ -f Beam.icns ] || python3 make_icon.py
 cp Beam.icns "$APP/Contents/Resources/Beam.icns"
@@ -28,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Beam receives your phone screen over your network.</string>
   <key>NSBonjourServices</key><array><string>_beam._tcp</string></array>

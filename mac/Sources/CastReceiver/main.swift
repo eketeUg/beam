@@ -361,14 +361,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.refreshCode()
                     if headless { log("PAIRED") } 
                 } else if headless { log("RESUMED") }
+            }
+        }
+
+        // The first packet after the handshake says what the phone wants:
+        // media (the phone casts to this Mac) or a display request (this Mac sends to the phone).
+        var display: DisplaySession?
+        func activateCast() {
+            isActive = true
+            DispatchQueue.main.async {
                 // Newest phone wins.
                 let old = self.activeConnection
                 self.activeConnection = c
-                isActive = true
                 old?.cancel()
                 self.videoCount = 0; self.audioCount = 0; self.videoBytes = 0
                 self.audio?.reset()
                 self.showWaiting(false)
+            }
+        }
+        func startDisplay(_ request: Data) {
+            guard let key = session.displayKey else { c.cancel(); return }
+            do {
+                let d = try DisplaySession(conn: c, displayKey: key, request: request, testPattern: headless, log: log)
+                display = d
+                DispatchQueue.main.async {
+                    self.displayStarted(d, c)
+                    d.start()
+                }
+            } catch {
+                log("DISPLAY refused: \(error.localizedDescription)")
+                c.cancel()
             }
         }
 
@@ -408,12 +430,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             if headless { log("TAMPERED packet refused, closing") }
                             c.cancel(); finish(); return
                         }
-                        if type == 0 { v += 1; self.videoCount += 1; self.videoBytes += plain.count; self.feeder?.feed(plain) }
-                        else if type == 1 { a += 1; self.audioCount += 1; self.audio?.feed(plain) }
+                        switch type {
+                        case 0, 1:
+                            if display != nil { break }          // a display connection never casts
+                            if !isActive { activateCast() }
+                            if type == 0 { v += 1; self.videoCount += 1; self.videoBytes += plain.count; self.feeder?.feed(plain) }
+                            else { a += 1; self.audioCount += 1; self.audio?.feed(plain) }
+                        case Proto.tDisplayReq:
+                            if display == nil && !isActive { startDisplay(plain) }
+                        case Proto.tTouch:
+                            display?.touch(plain)
+                        case Proto.tKeyframe:
+                            display?.requestKeyFrame()
+                        default:
+                            break
+                        }
                     }
                 }
                 if done || err != nil {
                     if isActive { finish() }
+                    display?.stop()
                     return
                 }
                 readMore()
@@ -422,7 +458,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         readMore()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { !headless }
+    // MARK: - phone as display
+
+    var displays: [ObjectIdentifier: (DisplaySession, NWConnection)] = [:]
+    var statusItem: NSStatusItem?
+
+    /// Runs on main. Beam's own window steps aside, so the phone shows the desktop, not Beam.
+    func displayStarted(_ d: DisplaySession, _ c: NWConnection) {
+        let id = ObjectIdentifier(d)
+        displays[id] = (d, c)
+        d.onEnd = { [weak self] in
+            guard let self = self else { return }
+            self.displays[id] = nil
+            c.cancel()
+            self.refreshStatusItem()
+            if self.displays.isEmpty && !headless {
+                self.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+        refreshStatusItem()
+        if headless { return }
+        if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        window.orderOut(nil)
+    }
+
+    func refreshStatusItem() {
+        if headless { return }
+        if displays.isEmpty {
+            if let s = statusItem { NSStatusBar.system.removeStatusItem(s) }
+            statusItem = nil
+            return
+        }
+        if statusItem == nil { statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength) }
+        let extend = displays.values.contains { $0.0.mode == .extend }
+        statusItem?.button?.title = extend ? "Beam: phone screen" : "Beam: mirroring to phone"
+        let menu = NSMenu()
+        menu.addItem(withTitle: extend ? "Your phone is a second screen" : "Your screen is shown on your phone", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        let stop = NSMenuItem(title: "Stop", action: #selector(stopDisplays), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
+        statusItem?.menu = menu
+    }
+
+    @objc func stopDisplays() {
+        for (d, _) in displays.values { d.stop() }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { !headless && displays.isEmpty }
 }
 
 let app = NSApplication.shared

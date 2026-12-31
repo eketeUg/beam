@@ -48,5 +48,15 @@ grep -q "RESUMED" "$LOG"; expect "receiver logs the resume" $?
 # The old code is no longer valid for a NEW phone, but this phone has a saved key, so it still gets in.
 grep -q "RESULT accepted" "$STATE/out4"; expect "paired phone still connects" $?
 
+# Phone as display: the Mac encodes a test picture, seals it with the display key, the phone checks it.
+for MODE in extend mirror; do
+  "$CLIENT" client 127.0.0.1 $TESTPORT - "$STATE" display 20 $MODE >"$STATE/out-$MODE" 2>&1
+  grep -q "RESULT display frames=20 sps=true idr=true" "$STATE/out-$MODE"
+  expect "display $MODE: 20 encrypted H.264 frames reach the phone, with SPS and a key frame" $?
+done
+sleep 1
+grep -q "^TOUCH 0 0.25 0.50" "$LOG" && grep -q "^TOUCH 2 0.25 0.50" "$LOG"; expect "display: touches from the phone reach the Mac" $?
+grep -q "^KEYREQ" "$LOG"; expect "display: key frame request reaches the Mac" $?
+
 [ $fail = 0 ] && echo "all interop checks passed" || { echo "--- receiver log ---"; cat "$LOG"; }
 exit $fail
