@@ -23,6 +23,11 @@
   <img src="docs/shots/phone-casting.png" width="230" alt="Casting, with pause, mute and stop">
 </p>
 
+<p align="center">
+  <a href="docs/video/beam-demo.mp4"><img src="docs/video/poster.jpg" width="640" alt="Watch the 35 second Beam demo video"></a><br>
+  <a href="docs/video/beam-demo.mp4">Demo video (16:9)</a> &nbsp;&middot;&nbsp; <a href="docs/video/beam-demo-vertical.mp4">Vertical version (9:16)</a>
+</p>
+
 ---
 
 ## Table of contents
@@ -464,7 +469,8 @@ beam/
 |-- .github/workflows/build.yml  CI: tests, builds, releases
 |-- docs/
 |   |-- icon.png                 logo
-|   `-- shots/                   README screenshots and the scripts that take them
+|   |-- shots/                   README screenshots and the scripts that take them
+|   `-- video/                   demo videos; make_demo.py renders them from the screenshots
 |-- mac/                         Beam Receiver (Swift, AppKit, CryptoKit, no dependencies)
 |   |-- Sources/CastReceiver/
 |   |   |-- main.swift           window, welcome screen, pairing code, TCP server, keys
