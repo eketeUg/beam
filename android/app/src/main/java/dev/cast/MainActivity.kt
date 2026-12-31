@@ -17,10 +17,19 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.cast.core.ClientHandshake
+import dev.cast.core.Crypto
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private var pendingIp = ""
     private var pendingName = ""
+    private var pendingCode: String? = null
+    @Volatile private var localMsg: String? = null
     private var nsd: NsdManager? = null
     private var discovery: NsdManager.DiscoveryListener? = null
     private val seen = HashSet<String>()
@@ -180,8 +189,9 @@ class MainActivity : Activity() {
         val active = CastService.active
         Ui.fadeTo(castCard, active)
         Ui.fadeTo(findCard, !active)
-        val err = CastService.lastError
-        errorText.text = err ?: ""
+        val err = localMsg ?: CastService.lastError
+        if (err != null) errorText.text = err
+        errorText.setTextColor(if (localMsg != null) Ui.MUTED else Ui.DANGER)
         Ui.fadeTo(errorText, !active && err != null)
         // Soft pulse on the "Casting to" line while live.
         val live = active && !CastService.paused
@@ -262,12 +272,70 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** Step 1: ask the receiver who it is. Step 2: if this phone is not paired, ask for the code. */
     private fun ask(ip: String, name: String) {
         if (ip.isEmpty()) return
-        pendingIp = ip; pendingName = name
         getSharedPreferences("beam", Context.MODE_PRIVATE).edit().putString("ip", ipBox.text.toString()).apply()
+        CastService.lastError = null
+        localMsg = "Connecting to $name..."
+        thread(name = "beam-probe") {
+            try {
+                val s = Socket()
+                s.connect(InetSocketAddress(ip, dev.cast.core.Proto.PORT), 4000)
+                s.soTimeout = 4000
+                val r = ClientHandshake.run(DataInputStream(s.getInputStream().buffered()),
+                    DataOutputStream(s.getOutputStream()), Keys.phoneId(this), null, { null }, true)
+                s.close()
+                val paired = r.knowsPhone && Keys.saved(this, Crypto.hex(r.receiverId)) != null
+                runOnUiThread {
+                    localMsg = null
+                    if (paired) startCapture(ip, name, null) else askCode(ip, name)
+                }
+            } catch (e: Exception) {
+                localMsg = null
+                CastService.lastError = "Could not reach $name. Is Beam open there, on the same Wi-Fi?"
+            }
+        }
+    }
+
+    private fun askCode(ip: String, name: String) {
+        val c = this
+        val box = EditText(c).apply {
+            hint = "XXXX-XXXX"
+            textSize = 26f
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED)
+            background = Ui.round(c, Ui.CARD_HI, 14)
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14))
+        }
+        val body = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(c, 24), Ui.dp(c, 8), Ui.dp(c, 24), 0)
+            addView(Ui.text(c, "Look at the screen of $name. Type the pairing code you see. You only do this once.", 14f, Ui.MUTED))
+            addView(box, Ui.lp(c, 14))
+        }
+        android.app.AlertDialog.Builder(c, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Pairing code")
+            .setView(body)
+            .setPositiveButton("Pair and cast") { _, _ ->
+                val code = Crypto.normalizeCode(box.text.toString())
+                if (code.length == 8) startCapture(ip, name, code)
+                else CastService.lastError = "The code has 8 letters and numbers, like K7QM-2WXD."
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startCapture(ip: String, name: String, code: String?) {
+        pendingIp = ip; pendingName = name; pendingCode = code
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        startActivityForResult(mpm.createScreenCaptureIntent(), 42)
+        // Android 14+: ask for the whole screen, not "share one app".
+        val intent = if (android.os.Build.VERSION.SDK_INT >= 34)
+            mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        else mpm.createScreenCaptureIntent()
+        startActivityForResult(intent, 42)
     }
 
     @Deprecated("simple demo")
@@ -276,7 +344,7 @@ class MainActivity : Activity() {
         if (req == 42 && res == RESULT_OK && data != null) {
             val i = Intent(this, CastService::class.java)
                 .putExtra("code", res).putExtra("data", data)
-                .putExtra("ip", pendingIp).putExtra("name", pendingName)
+                .putExtra("ip", pendingIp).putExtra("name", pendingName).putExtra("pair", pendingCode)
             startForegroundService(i)
         }
     }

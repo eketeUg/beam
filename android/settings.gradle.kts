@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 rootProject.name = "Beam"
 include(":app")
 include(":tv")
+include(":core")
