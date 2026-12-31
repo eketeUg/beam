@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/video/beam-demo.mp4"><img src="docs/video/poster.jpg" width="640" alt="Watch the 35 second Beam demo video"></a><br>
-  <a href="docs/video/beam-demo.mp4">Demo video (16:9)</a> &nbsp;&middot;&nbsp; <a href="docs/video/beam-demo-vertical.mp4">Vertical version (9:16)</a>
+  <img src="docs/video/beam-demo.gif" width="720" alt="Beam demo: open Beam on a Mac or TV, the phone finds it, pair once with the code, watch with sound"><br>
+  <a href="https://github.com/eketeUg/beam/raw/main/docs/video/beam-demo.mp4">Download the video with sound (MP4, 16:9)</a> &nbsp;&middot;&nbsp; <a href="https://github.com/eketeUg/beam/raw/main/docs/video/beam-demo-vertical.mp4">Vertical version (9:16)</a>
 </p>
 
 ---
@@ -470,7 +470,7 @@ beam/
 |-- docs/
 |   |-- icon.png                 logo
 |   |-- shots/                   README screenshots and the scripts that take them
-|   `-- video/                   demo videos; make_demo.py renders them from the screenshots
+|   `-- video/                   demo videos (make_demo.py) and the README GIF (make_gif.sh)
 |-- mac/                         Beam Receiver (Swift, AppKit, CryptoKit, no dependencies)
 |   |-- Sources/CastReceiver/
 |   |   |-- main.swift           window, welcome screen, pairing code, TCP server, keys
