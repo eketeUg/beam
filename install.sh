@@ -28,7 +28,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 say "Downloading Beam Receiver..."
 curl -fsSL -o "$TMP/beam.zip" "$BASE/Beam-Receiver-mac.zip" || fail "download failed. Check your internet connection."
-curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS" || fail "could not download the checksum file."
+curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS" 2>/dev/null \
+  || fail "the latest release has no SHA256SUMS file, so the download cannot be checked. Use a release from v0.3.0 on: https://github.com/$REPO/releases"
 
 expected="$(awk '$2 == "Beam-Receiver-mac.zip" || $2 == "*Beam-Receiver-mac.zip" { print $1 }' "$TMP/SHA256SUMS")"
 actual="$(shasum -a 256 "$TMP/beam.zip" | awk '{ print $1 }')"
