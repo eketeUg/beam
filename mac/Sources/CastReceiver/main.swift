@@ -57,7 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var debug: NSTextField!
     let store = PairingStore()
     var activeConnection: NWConnection?
-    var videoCount = 0, audioCount = 0
+    var videoCount = 0, audioCount = 0, videoBytes = 0
+    var showStats = false
+    var lastStats = (video: 0, bytes: 0, at: Date())
     let deviceName = Host.current().localizedName ?? "Mac"
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -88,7 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         buildWaitingScreen(in: view)
         debug = label("", 14, .regular, mutedColor)
-        debug.frame = NSRect(x: 16, y: 12, width: 500, height: 20)
+        debug.frame = NSRect(x: 16, y: 12, width: 900, height: 20)
+        debug.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        // S shows live stats: frames per second, video Mbit/s, sound buffer, dropped sound, sound gaps.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.updateStats() }
         debug.alignment = .left
         debug.autoresizingMask = [.maxXMargin, .maxYMargin]
         view.addSubview(debug)
@@ -185,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         card.layer?.backgroundColor = NSColor(calibratedRed: 0.086, green: 0.114, blue: 0.2, alpha: 1).cgColor
         card.layer?.cornerRadius = 20
 
-        let hint = label("Cmd+F fullscreen   \u{2022}   F fit / fill", 15, .regular, mutedColor)
+        let hint = label("Cmd+F fullscreen   \u{2022}   F fit / fill   \u{2022}   S stats", 15, .regular, mutedColor)
 
         let stack = NSStackView(views: [logoBox, title, subtitle, me, card, hint])
         stack.orientation = .vertical
@@ -221,6 +226,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { self.codeLabel?.stringValue = self.store.prettyCode }
     }
 
+    func updateStats() {
+        let now = Date()
+        let secs = max(0.001, now.timeIntervalSince(lastStats.at))
+        let fps = Double(videoCount - lastStats.video) / secs
+        let mbps = Double(videoBytes - lastStats.bytes) * 8 / secs / 1_000_000
+        lastStats = (videoCount, videoBytes, now)
+        guard showStats, let a = audio else { debug?.stringValue = ""; return }
+        debug.stringValue = String(format: "%.0f fps   %.1f Mbit/s   sound buffer %d ms   sound dropped %d   sound gaps %d",
+                                   fps, mbps, a.bufferedMs, a.dropped, a.underruns)
+    }
+
     func installKeys() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self = self else { return e }
@@ -229,6 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if key == "q" && e.modifierFlags.contains(.command) { NSApp.terminate(nil); return nil }
             if key == "f" {
                 self.layer.videoGravity = self.layer.videoGravity == .resizeAspect ? .resizeAspectFill : .resizeAspect
+                return nil
+            }
+            if key == "s" {
+                self.showStats.toggle()
+                self.updateStats()
                 return nil
             }
             return e
@@ -290,16 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.activeConnection = c
                 isActive = true
                 old?.cancel()
-                self.videoCount = 0; self.audioCount = 0
+                self.videoCount = 0; self.audioCount = 0; self.videoBytes = 0
+                self.audio?.reset()
                 self.showWaiting(false)
-                if !headless {
-                    var secs = 0
-                    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
-                        secs += 1
-                        self.debug.stringValue = "video \(self.videoCount)   audio \(self.audioCount)"
-                        if secs >= 8 { self.debug.stringValue = ""; t.invalidate() }
-                    }
-                }
             }
         }
 
@@ -307,14 +321,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
                 guard let self = self else { return }
                 if let d = data { buf.append(d) }
-                while buf.count >= 4 {
-                    let s = buf.startIndex
-                    let len = buf[s..<(s + 4)].reduce(0) { ($0 << 8) | Int($1) }
+                // Walk through the buffer with an offset and trim it once at the end,
+                // instead of copying the rest of the buffer after every packet.
+                var off = 0
+                defer { if off > 0 && !buf.isEmpty { buf.removeSubrange(buf.startIndex..<(buf.startIndex + min(off, buf.count))) } }
+                while buf.count - off >= 4 {
+                    let s = buf.startIndex + off
+                    let len = (Int(buf[s]) << 24) | (Int(buf[s + 1]) << 16) | (Int(buf[s + 2]) << 8) | Int(buf[s + 3])
                     if len < 1 || len > 8_000_000 { c.cancel(); return }
-                    if buf.count < 4 + len { break }
+                    if buf.count - off < 4 + len { break }
                     let type = buf[s + 4]
-                    let payload = Data(buf[(s + 5)..<(s + 4 + len)])
-                    buf = Data(buf.dropFirst(4 + len))
+                    let payload = buf.subdata(in: (s + 5)..<(s + 4 + len))
+                    off += 4 + len
 
                     if !session.ready {
                         switch session.handle(type: type, payload: payload) {
@@ -335,7 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             if headless { log("TAMPERED packet refused, closing") }
                             c.cancel(); finish(); return
                         }
-                        if type == 0 { v += 1; self.videoCount += 1; self.feeder?.feed(plain) }
+                        if type == 0 { v += 1; self.videoCount += 1; self.videoBytes += plain.count; self.feeder?.feed(plain) }
                         else if type == 1 { a += 1; self.audioCount += 1; self.audio?.feed(plain) }
                     }
                 }

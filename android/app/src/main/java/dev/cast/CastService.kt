@@ -27,7 +27,9 @@ import dev.cast.core.ClientHandshake
 import dev.cast.core.Crypto
 import dev.cast.core.Frames
 import dev.cast.core.NeedsCode
+import dev.cast.core.Proto
 import dev.cast.core.SecureChannel
+import dev.cast.core.SendQueue
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
@@ -85,12 +87,29 @@ class CastService : Service() {
 
     private fun stopNow(): Int { stopSelf(); return START_NOT_STICKY }
 
-    private fun send(type: Int, bytes: ByteArray, len: Int) {
-        synchronized(lock) {
-            val o = out ?: return
-            val ch = channel ?: return
-            // Sealing and writing in one lock keeps packet numbers in order.
-            Frames.write(o, type, ch.seal(type, bytes, len))
+    /** Media waits here; the writer thread seals and sends it. Old media is dropped when the network is slow. */
+    private val queue = SendQueue(maxVideo = 4, maxAudio = 8)
+
+    private fun send(type: Int, bytes: ByteArray, len: Int, key: Boolean = false, config: Boolean = false) {
+        // Always copy: the audio thread reuses its read buffer while this chunk waits in the queue.
+        val data = bytes.copyOf(len)
+        if (type == Proto.T_AUDIO) queue.putAudio(data) else queue.putVideo(data, key, config)
+    }
+
+    /** One thread owns the socket: seal (counter order = send order), write, flush when the queue is empty. */
+    private fun writerLoop(o: DataOutputStream, ch: SecureChannel) {
+        try {
+            while (running) {
+                val p = queue.take(200) ?: continue
+                val sealed = ch.seal(p.type, p.data)
+                o.writeInt(sealed.size + 1)
+                o.writeByte(p.type)
+                o.write(sealed)
+                if (queue.isEmpty()) o.flush()
+            }
+        } catch (e: Exception) {
+            if (running) { lastError = "Connection lost."; e.printStackTrace() }
+            stopSelf()
         }
     }
 
@@ -108,6 +127,9 @@ class CastService : Service() {
             val s = Socket()
             s.connect(InetSocketAddress(ip, dev.cast.core.Proto.PORT), 5000)
             s.tcpNoDelay = true
+            // A small send buffer means a slow network shows up in our queue (where we can drop
+            // old frames) instead of hiding seconds of video inside the socket.
+            s.sendBufferSize = 128 * 1024
             s.soTimeout = 8000           // handshake must be quick
             socket = s
             val inp = DataInputStream(s.getInputStream().buffered())
@@ -117,6 +139,8 @@ class CastService : Service() {
             s.soTimeout = 0
             channel = res.channel
             out = o
+            val ch = res.channel!!
+            thread(name = "cast-writer") { writerLoop(o, ch) }
             startAudio()
             // One session per screen size. Rotation ends a session and starts the next.
             while (running) videoSession()
@@ -142,10 +166,13 @@ class CastService : Service() {
         val (w, h, dpi) = screenSize().let { Triple(it[0], it[1], it[2]) }
         val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 12_000_000)
+            // 8 Mbit/s is plenty for a phone screen and leaves room on busy Wi-Fi.
+            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // Key frames are big; the sender asks for one when it has to drop frames anyway.
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             setInteger(MediaFormat.KEY_LATENCY, 0)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)   // real time
             setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
         }
@@ -157,6 +184,7 @@ class CastService : Service() {
             enc.reset()
             fmt.removeKey(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES)
             fmt.removeKey(MediaFormat.KEY_LATENCY)
+            fmt.removeKey(MediaFormat.KEY_PRIORITY)
             try {
                 enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             } catch (e2: Exception) {
@@ -175,25 +203,37 @@ class CastService : Service() {
             d.surface = surface
         }
         val info = MediaCodec.BufferInfo()
+        var lastSizeCheck = 0L
         try {
             while (running) {
                 val idx = enc.dequeueOutputBuffer(info, 100_000)
                 if (idx >= 0) {
-                    val buf = enc.getOutputBuffer(idx)!!
-                    val bytes = ByteArray(info.size)
-                    buf.position(info.offset); buf.get(bytes)
-                    if (!paused) send(0, bytes, bytes.size)
+                    if (info.size > 0) {
+                        val buf = enc.getOutputBuffer(idx)!!
+                        val bytes = ByteArray(info.size)
+                        buf.position(info.offset); buf.get(bytes)
+                        val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        // Headers always go out, even when paused, so resume can decode.
+                        if (!paused || config) send(Proto.T_VIDEO, bytes, bytes.size, key, config)
+                    }
                     enc.releaseOutputBuffer(idx, false)
                 }
-                if (needKey) {
+                if (needKey || queue.wantKey) {
                     needKey = false
+                    queue.wantKey = false
                     enc.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
                 }
-                val now = screenSize()
-                if (now[0] != w || now[1] != h) break   // rotated: restart encoder
+                val now = System.currentTimeMillis()
+                if (now - lastSizeCheck > 500) {           // rotation check twice a second, not every frame
+                    lastSizeCheck = now
+                    val size = screenSize()
+                    if (size[0] != w || size[1] != h) break   // rotated: restart encoder
+                }
             }
         } finally {
-            display?.surface = null
+            // On Stop the display may already be released; nothing to detach then.
+            try { display?.surface = null } catch (_: Exception) {}
             try { enc.stop() } catch (_: Exception) {}
             enc.release()
             surface.release()
@@ -222,7 +262,7 @@ class CastService : Service() {
                 try {
                     while (running) {
                         val n = rec.read(buf, 0, buf.size)
-                        if (n > 0 && !muted && !paused) { send(1, buf, n); audioPackets++ }
+                        if (n > 0 && !muted && !paused) { send(Proto.T_AUDIO, buf, n); audioPackets++ }
                     }
                 } catch (_: Exception) {
                 } finally {
@@ -239,6 +279,7 @@ class CastService : Service() {
     override fun onDestroy() {
         running = false
         active = false
+        queue.close()
         try { socket?.close() } catch (_: Exception) {}
         try { display?.release() } catch (_: Exception) {}
         projection?.stop()
