@@ -164,7 +164,7 @@ jobs:
       - name: Interop test (Swift receiver vs Kotlin phone)
         run: |
           chmod +x test-client/bin/core
-          swiftc -O mac/Sources/CastReceiver/*.swift -o mac/build/BeamTest
+          sh mac/build_test.sh
           CLIENT="$PWD/test-client/bin/core" sh mac/test_interop.sh mac/build/BeamTest
 
       - name: Zip and DMG

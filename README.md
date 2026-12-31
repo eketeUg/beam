@@ -71,6 +71,7 @@ You can watch a video from your phone fullscreen on your MacBook, on an external
 - **Finds screens by itself:** open Beam on a Mac or TV and the phone lists it. No typing IP addresses.
 - **Two ways to connect:** Wi-Fi, or a USB cable (lowest delay, no Wi-Fi needed).
 - **Pause and mute** from the phone.
+- **Phone as a Mac screen:** turn the phone into a second screen for your Mac, or mirror the Mac on it. Touch to click and drag. See [Phone as a Mac screen](#phone-as-a-mac-screen).
 - **Second-screen mode:** on phones that support video out over USB-C, play a video file on a TV with a cable, and use the phone as the remote.
 
 ## Screenshots
@@ -241,7 +242,7 @@ Start the app from Terminal to pick a monitor or port:
 |---|---|
 | Phone | Android 10 (API 29) or newer. Sound capture needs Android 10+. |
 | TV or stick | Android 8 (API 26) or newer, H.264 hardware decoder (all do). |
-| Mac | macOS 12 or newer. |
+| Mac | macOS 13 or newer. |
 | Network | Phone and receiver on the same Wi-Fi, with "client isolation" off. Or use USB mode. |
 
 ## Install
@@ -291,6 +292,35 @@ Run the same line again to update. macOS shows no warning, because files downloa
 You do this once. On older macOS (14 and earlier), right-click the app and choose **Open** instead.
 
 **After installing:** if macOS asks to allow incoming network connections, click **Allow**. If asked for Local Network access, allow it.
+
+## Phone as a Mac screen
+
+The other way around: the Mac sends its picture, the phone shows it.
+
+| Mode | What you get |
+|---|---|
+| **Second screen** | macOS gets a new screen the size of your phone. Drag windows onto it. |
+| **Mirror** | The phone shows your Mac's main screen. |
+
+1. Open **Beam Receiver** on the Mac.
+2. On the phone, open Beam and tap **Second screen** or **Mirror** under *Use this phone as a Mac screen*.
+3. Pick your Mac, or **Mac over USB cable** (run `usb.sh` first). Type the pairing code the first time.
+4. Turn the phone sideways. The Mac picture fills it.
+
+Touch the phone to click. Drag to drag. Press Back on the phone, or **Stop** in the Mac menu bar (*Beam: phone screen*), to end it. The extra screen goes away by itself.
+
+The first time, macOS asks for two permissions for **Beam Receiver** in System Settings, Privacy & Security:
+
+| Permission | Needed for |
+|---|---|
+| Screen & System Audio Recording | Sending the picture |
+| Accessibility | Touch to click |
+
+Turn them on, then start again. Because Beam is not signed with an Apple ID, macOS may ask again after an update.
+
+The second screen is 2x (Retina), so text is sharp. On a 2400x1080 phone, macOS sees a 1200x540 screen.
+
+Second-screen mode uses Apple's virtual display classes (`CGVirtualDisplay`). They ship in macOS but are not public. Apps like DeskPad and BetterDisplay use them too. If a macOS update changes them, Beam shows a mirror instead.
 
 ## Updates
 
@@ -448,6 +478,20 @@ One TCP connection to port **47555**. Every message is a frame:
 | ACCEPT | `0x23` | receiver to phone | proof (32) |
 | REJECT | `0x24` | receiver to phone | reason (1: `1` wrong code, `2` unknown phone, `4` wrong version) |
 
+### Phone as a Mac screen
+
+After the handshake, the phone's first sealed frame can be a display request instead of media. Then the Mac sends.
+
+| Message | Type | Direction | Key | Payload |
+|---|---|---|---|---|
+| DISPLAY_REQ | `0x30` | phone to Mac | session | mode (1: `0` mirror, `1` extend), width (u32), height (u32), in pixels |
+| TOUCH | `0x31` | phone to Mac | session | action (1: `0` down, `1` move, `2` up), x (f32), y (f32), 0 to 1 of the picture |
+| KEYFRAME | `0x32` | phone to Mac | session | empty: send a full frame |
+| video | `0` | Mac to phone | display | H.264 Annex-B, SPS and PPS before key frames |
+| DISPLAY_ERR | `0x34` | Mac to phone | display | UTF-8 message to show |
+
+`display = HKDF(ikm = session, salt = "beam-display", info = "beam display v2")`. Each direction has its own key and its own counter, so no nonce is ever used twice.
+
 Key schedule (all HKDF-SHA256, 32-byte output; `‖` means joined):
 
 ```
@@ -499,7 +543,10 @@ beam/
 |   |   |-- main.swift           window, welcome screen, pairing code, TCP server, keys
 |   |   |-- Secure.swift         handshake, pairing store, AES-GCM
 |   |   |-- H264Feeder.swift     Annex-B to CMSampleBuffer, display layer
-|   |   `-- AudioPlayer.swift    PCM playback with AVAudioEngine
+|   |   |-- AudioPlayer.swift    PCM playback with AVAudioEngine
+|   |   |-- DisplaySession.swift phone as Mac screen: virtual screen, capture, H.264 encode, touch
+|   |   |-- Updater.swift        in-app update
+|   |   `-- Bridge.h             Apple's virtual display classes (not public)
 |   |-- make_app.sh              builds the universal "Beam Receiver.app"
 |   |-- make_dmg.sh              builds Beam.dmg (app + Applications shortcut)
 |   |-- make_icon.py             draws the icon, makes Beam.icns
@@ -516,6 +563,8 @@ beam/
     |       |-- MainActivity.kt          screen list, pairing dialog, casting card, logo screen
     |       |-- CastService.kt           handshake, capture, encode, encrypt, rotation, audio
     |       |-- Keys.kt                  phone id and saved keys
+|       |-- DisplayActivity.kt       phone as Mac screen: fullscreen picture, touch to click
+|       |-- H264Player.kt            live H.264 player
     |       |-- SecondScreenActivity.kt  HDMI second-screen player
     |       |-- RingsView.kt             animated rings
     |       `-- Ui.kt                    colors, cards, buttons
@@ -560,7 +609,7 @@ If `services.gradle.org` is blocked on your network, download the Gradle distrib
 | Test | Command | Checks |
 |---|---|---|
 | Protocol self-test | `cd android && gradle :core:run --args=selftest` | probe, missing code, wrong code, pairing, 5 encrypted packets, resume with saved key, stale key, tampered packet |
-| Interop | `sh mac/test_interop.sh` | the real Swift receiver against the Kotlin phone code: wrong code, pairing, decrypting video and audio, refusing a tampered packet, code change, resume |
+| Interop | `sh mac/test_interop.sh` | the real Swift receiver against the Kotlin phone code: wrong code, pairing, decrypting video and audio, refusing a tampered packet, code change, resume, and phone-as-screen (mirror and extend: encrypted H.264 frames back to the phone, touch, key frame request) |
 
 [GitHub Actions](.github/workflows/build.yml) runs both tests on every push and pull request. It also builds both APKs and the universal Mac app, and keeps them as downloadable build artifacts.
 

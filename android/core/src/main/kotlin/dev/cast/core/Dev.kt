@@ -179,6 +179,11 @@ private fun client(host: String, port: Int, codeArg: String, state: File, args: 
     catch (e: AuthException) { println("RESULT rejected reason=${e.reason}"); exitProcess(4) }
     r.newSavedKey?.let { File(state, "key-${Crypto.hex(r.receiverId)}").writeText(Crypto.hex(it)) }
     println("RESULT accepted paired=${r.newSavedKey != null}")
+    // Phone-as-display test: client HOST PORT CODE STATE display COUNT [mirror|extend]
+    if (args.size >= 7 && args[5] == "display") {
+        displayTest(s, inp, out, r, args[6].toInt(), if (args.getOrNull(7) == "mirror") Proto.DISPLAY_MIRROR else Proto.DISPLAY_EXTEND)
+        return
+    }
     // Optional load test: client HOST PORT CODE STATE flood COUNT SIZE
     if (args.size >= 8 && args[5] == "flood") {
         val count = args[6].toInt()
@@ -204,4 +209,46 @@ private fun client(host: String, port: Int, codeArg: String, state: File, args: 
     s.close()
     println("RESULT sent 5 audio + 3 video + 1 tampered")
     try { EOFException() } catch (_: Exception) {}
+}
+
+/** Asks the receiver to use this "phone" as a display, then checks the H.264 frames it sends back. */
+private fun displayTest(s: Socket, inp: DataInputStream, out: DataOutputStream, r: ClientResult, want: Int, mode: Int) {
+    val up = r.channel!!
+    val down = SecureChannel(Crypto.displayKey(r.sessionKey!!))
+    fun send(type: Int, payload: ByteArray) = synchronized(out) { Frames.write(out, type, up.seal(type, payload)) }
+    send(Proto.T_DISPLAY_REQ, java.nio.ByteBuffer.allocate(9).put(mode.toByte()).putInt(1280).putInt(720).array())
+    s.soTimeout = 15000
+    var frames = 0
+    var sps = false
+    var idr = false
+    var bytes = 0L
+    var error: String? = null
+    val t0 = System.currentTimeMillis()
+    try {
+        while (frames < want && System.currentTimeMillis() - t0 < 20000) {
+            val (type, enc) = Frames.read(inp)
+            val plain = down.open(type, enc)       // throws if the key or counter is wrong
+            when (type) {
+                Proto.T_VIDEO -> {
+                    frames++; bytes += plain.size
+                    // NAL types after each 00 00 01 start code
+                    for (i in 0 until plain.size - 3) {
+                        if (plain[i].toInt() == 0 && plain[i + 1].toInt() == 0 && plain[i + 2].toInt() == 1) {
+                            when (plain[i + 3].toInt() and 0x1F) { 7 -> sps = true; 5 -> idr = true }
+                        }
+                    }
+                    if (frames == 3) {
+                        send(Proto.T_TOUCH, java.nio.ByteBuffer.allocate(9).put(0).putFloat(0.25f).putFloat(0.5f).array())
+                        send(Proto.T_TOUCH, java.nio.ByteBuffer.allocate(9).put(2).putFloat(0.25f).putFloat(0.5f).array())
+                        send(Proto.T_KEYFRAME, ByteArray(0))
+                    }
+                }
+                Proto.T_DISPLAY_ERR -> { error = String(plain); break }
+            }
+        }
+    } catch (e: Exception) {
+        error = error ?: e.toString()
+    }
+    s.close()
+    println("RESULT display frames=$frames sps=$sps idr=$idr bytes=$bytes" + (error?.let { " error=$it" } ?: ""))
 }

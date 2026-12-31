@@ -23,6 +23,8 @@ class ClientResult(
     val channel: SecureChannel?,
     /** Key to save for next time. Set only after a successful code pairing. */
     val newSavedKey: ByteArray?,
+    /** Session key (null for a probe). The display key is derived from it. */
+    val sessionKey: ByteArray? = null,
 )
 
 object ClientHandshake {
@@ -72,9 +74,11 @@ object ClientHandshake {
         if (rt != Proto.T_ACCEPT || !Crypto.same(rp, Crypto.macServer(authKey, t))) {
             throw AuthException(Proto.R_BAD_CODE, "receiver could not prove who it is")
         }
+        val session = Crypto.sessionKey(authKey, t)
         return ClientResult(
-            receiverId, knows, SecureChannel(Crypto.sessionKey(authKey, t)),
+            receiverId, knows, SecureChannel(session),
             if (mode == Proto.MODE_CODE) Crypto.savedKey(authKey, t) else null,
+            session,
         )
     }
 }

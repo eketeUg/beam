@@ -32,6 +32,17 @@ object Proto {
     const val T_AUTH = 0x22
     const val T_ACCEPT = 0x23
     const val T_REJECT = 0x24
+    // Phone as Mac display (Mac sends the picture, the phone shows it).
+    /** phone -> Mac, session key: mode(1: 0 mirror, 1 extend) | width(u32) | height(u32), in pixels */
+    const val T_DISPLAY_REQ = 0x30
+    /** phone -> Mac, session key: action(1: 0 down, 1 move, 2 up) | x(f32) | y(f32), 0..1 of the picture */
+    const val T_TOUCH = 0x31
+    /** phone -> Mac, session key: empty. Asks for a full frame. */
+    const val T_KEYFRAME = 0x32
+    /** Mac -> phone, display key: UTF-8 message to show. */
+    const val T_DISPLAY_ERR = 0x34
+    const val DISPLAY_MIRROR = 0
+    const val DISPLAY_EXTEND = 1
     const val R_BAD_CODE = 1
     const val R_UNKNOWN = 2
     const val R_VERSION = 4
@@ -124,6 +135,8 @@ object Crypto {
     fun authKey(secret: ByteArray, shared: ByteArray, t: ByteArray) = hkdf(secret + shared, t, "beam auth v2")
     fun sessionKey(authKey: ByteArray, t: ByteArray) = hkdf(authKey, t, "beam session v2")
     fun savedKey(authKey: ByteArray, t: ByteArray) = hkdf(authKey, t, "beam ltk v2")
+    /** Key for the Mac -> phone direction. Separate from the session key, so the two counters never share a nonce. */
+    fun displayKey(sessionKey: ByteArray) = hkdf(sessionKey, "beam-display".toByteArray(), "beam display v2")
     fun macClient(authKey: ByteArray, t: ByteArray) = hmac(authKey, "C".toByteArray(), t)
     fun macServer(authKey: ByteArray, t: ByteArray) = hmac(authKey, "S".toByteArray(), t)
     fun same(a: ByteArray, b: ByteArray) = MessageDigest.isEqual(a, b)

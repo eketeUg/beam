@@ -21,6 +21,11 @@
             </intent-filter>
         </activity>
         <activity android:name=".SecondScreenActivity" android:exported="false" />
+        <activity
+            android:name=".DisplayActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <service android:name=".CastService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

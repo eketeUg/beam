@@ -19,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.cast.core.ClientHandshake
 import dev.cast.core.Crypto
+import dev.cast.core.Proto
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
     private var nsd: NsdManager? = null
     private var discovery: NsdManager.DiscoveryListener? = null
     private val seen = HashSet<String>()
+    private val macs = LinkedHashMap<String, String>()   // host -> name, Macs only (for "use as Mac screen")
     private val ui by lazy { Handler(mainLooper) }
     private val updater by lazy { dev.cast.update.Updater(this, "Beam-phone.apk") }
     private var pulse: android.animation.ObjectAnimator? = null
@@ -117,6 +119,17 @@ class MainActivity : Activity() {
             }, Ui.lp(c, 16))
         }
 
+        // Phone as Mac screen
+        val macScreen = Ui.card(c).apply {
+            addView(Ui.text(c, "Use this phone as a Mac screen", 18f, Ui.TEXT, true))
+            addView(Ui.text(c, "Your Mac sends its picture here. Touch to click and drag.", 13f, Ui.MUTED), Ui.lp(c, 4))
+            addView(LinearLayout(c).apply {
+                addView(Ui.button(c, "Second screen", Ui.ACCENT) { useAsMacScreen(Proto.DISPLAY_EXTEND) },
+                    Ui.lp(c, 0, 0, 1f).apply { marginEnd = dp(8) })
+                addView(Ui.button(c, "Mirror") { useAsMacScreen(Proto.DISPLAY_MIRROR) }, Ui.lp(c, 0, 0, 1f))
+            }, Ui.lp(c, 12))
+        }
+
         // Extras
         val extras = Ui.card(c).apply {
             addView(Ui.text(c, "More ways to beam", 18f, Ui.TEXT, true))
@@ -135,6 +148,7 @@ class MainActivity : Activity() {
             addView(errorText, Ui.lp(c, 16))
             addView(castCard, Ui.lp(c, 20))
             addView(findCard, Ui.lp(c, 20))
+            addView(macScreen, Ui.lp(c, 16))
             addView(extras, Ui.lp(c, 16))
         }
         setContentView(android.widget.FrameLayout(c).apply {
@@ -253,6 +267,7 @@ class MainActivity : Activity() {
         if (!seen.add(host)) return
         val isTv = rawName.contains("TV", ignoreCase = true)
         val name = rawName.removePrefix("Beam - ").removePrefix("Beam TV - ")
+        if (!isTv) macs[host] = name
         val c = this
         devices.addView(Ui.card(c, Ui.CARD_HI).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -275,8 +290,28 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** Phone as Mac screen: pick a Mac, pair if needed, then open the full-screen display. */
+    private fun useAsMacScreen(mode: Int) {
+        val choices = macs.entries.map { it.key to it.value } + listOf("127.0.0.1" to "Mac over USB cable")
+        val open = { ip: String, name: String ->
+            ask(ip, name, "Pair") { code ->
+                startActivity(Intent(this, DisplayActivity::class.java)
+                    .putExtra("ip", ip).putExtra("name", name).putExtra("pair", code).putExtra("mode", mode))
+            }
+        }
+        if (choices.size == 1 && macs.isEmpty()) {
+            CastService.lastError = "No Mac found. Open Beam Receiver on your Mac, on the same Wi-Fi. Or use the USB cable."
+        }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (mode == Proto.DISPLAY_EXTEND) "Be a second screen for..." else "Mirror which Mac?")
+            .setItems(choices.map { it.second }.toTypedArray()) { _, i -> open(choices[i].first, choices[i].second) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     /** Step 1: ask the receiver who it is. Step 2: if this phone is not paired, ask for the code. */
-    private fun ask(ip: String, name: String) {
+    private fun ask(ip: String, name: String, pairLabel: String = "Pair and cast",
+                    then: (String?) -> Unit = { code -> startCapture(ip, name, code) }) {
         if (ip.isEmpty()) return
         getSharedPreferences("beam", Context.MODE_PRIVATE).edit().putString("ip", ipBox.text.toString()).apply()
         CastService.lastError = null
@@ -292,7 +327,7 @@ class MainActivity : Activity() {
                 val paired = r.knowsPhone && Keys.saved(this, Crypto.hex(r.receiverId)) != null
                 runOnUiThread {
                     localMsg = null
-                    if (paired) startCapture(ip, name, null) else askCode(ip, name)
+                    if (paired) then(null) else askCode(name, pairLabel, then)
                 }
             } catch (e: Exception) {
                 localMsg = null
@@ -301,7 +336,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun askCode(ip: String, name: String) {
+    private fun askCode(name: String, pairLabel: String, then: (String) -> Unit) {
         val c = this
         val box = EditText(c).apply {
             hint = "XXXX-XXXX"
@@ -322,9 +357,9 @@ class MainActivity : Activity() {
         android.app.AlertDialog.Builder(c, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Pairing code")
             .setView(body)
-            .setPositiveButton("Pair and cast") { _, _ ->
+            .setPositiveButton(pairLabel) { _, _ ->
                 val code = Crypto.normalizeCode(box.text.toString())
-                if (code.length == 8) startCapture(ip, name, code)
+                if (code.length == 8) then(code)
                 else CastService.lastError = "The code has 8 letters and numbers, like K7QM-2WXD."
             }
             .setNegativeButton("Cancel", null)
