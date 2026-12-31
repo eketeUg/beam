@@ -11,6 +11,16 @@
 
 <p align="center">
   <a href="https://github.com/eketeUg/beam/releases/latest"><b>Download the latest release</b></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/eketeUg/beam/actions/workflows/build.yml"><img src="https://github.com/eketeUg/beam/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+</p>
+
+<p align="center">
+  <img src="docs/shots/phone-home.png" width="230" alt="Beam on the phone: screens nearby">
+  &nbsp;
+  <img src="docs/shots/phone-pair.png" width="230" alt="Typing the pairing code">
+  &nbsp;
+  <img src="docs/shots/phone-casting.png" width="230" alt="Casting, with pause, mute and stop">
 </p>
 
 ---
@@ -18,23 +28,27 @@
 ## Table of contents
 
 1. [What Beam does](#what-beam-does)
-2. [Downloads](#downloads)
-3. [Quick start](#quick-start)
-4. [The three apps](#the-three-apps)
-5. [Ways to connect](#ways-to-connect)
-6. [Use it on a monitor or TV](#use-it-on-a-monitor-or-tv)
-7. [Controls](#controls)
-8. [Requirements](#requirements)
-9. [Troubleshooting](#troubleshooting)
-10. [Limits you should know](#limits-you-should-know)
-11. [Privacy and security](#privacy-and-security)
-12. [How it works](#how-it-works)
-13. [The wire protocol](#the-wire-protocol)
-14. [Project layout](#project-layout)
-15. [Build from source](#build-from-source)
-16. [Roadmap](#roadmap)
-17. [Contributing](#contributing)
-18. [License](#license)
+2. [Screenshots](#screenshots)
+3. [Downloads](#downloads)
+4. [Quick start](#quick-start)
+5. [Pairing](#pairing)
+6. [The three apps](#the-three-apps)
+7. [Ways to connect](#ways-to-connect)
+8. [Use it on a monitor or TV](#use-it-on-a-monitor-or-tv)
+9. [Controls](#controls)
+10. [Requirements](#requirements)
+11. [Install](#install)
+12. [Troubleshooting](#troubleshooting)
+13. [Limits you should know](#limits-you-should-know)
+14. [Privacy and security](#privacy-and-security)
+15. [How it works](#how-it-works)
+16. [The wire protocol](#the-wire-protocol)
+17. [Project layout](#project-layout)
+18. [Build from source](#build-from-source)
+19. [Tests and CI](#tests-and-ci)
+20. [Roadmap](#roadmap)
+21. [Contributing](#contributing)
+22. [License](#license)
 
 ---
 
@@ -46,11 +60,28 @@ You can watch a video from your phone fullscreen on your MacBook, on an external
 
 - **Video:** your whole phone screen, up to 1920 pixels on the long side, 60 frames per second, H.264 at 12 Mbit/s.
 - **Sound:** the phone's media sound, 48 kHz stereo.
+- **Encrypted and paired:** every stream is encrypted with AES-256-GCM. A phone must type a pairing code once before a screen accepts it.
 - **Rotation:** turn the phone and the picture turns with it.
 - **Finds screens by itself:** open Beam on a Mac or TV and the phone lists it. No typing IP addresses.
 - **Two ways to connect:** Wi-Fi, or a USB cable (lowest delay, no Wi-Fi needed).
 - **Pause and mute** from the phone.
 - **Second-screen mode:** on phones that support video out over USB-C, play a video file on a TV with a cable, and use the phone as the remote.
+
+## Screenshots
+
+**Mac receiver**, waiting for a phone. The pairing code is on screen.
+
+<img src="docs/shots/mac-welcome.png" width="720" alt="Beam Receiver on a Mac">
+
+**Beam TV** on an Android TV, stick or box.
+
+<img src="docs/shots/tv-welcome.png" width="720" alt="Beam TV welcome screen">
+
+| Screens nearby | Pairing code | Casting |
+|---|---|---|
+| <img src="docs/shots/phone-home.png" width="240" alt="Screens nearby"> | <img src="docs/shots/phone-pair.png" width="240" alt="Pairing code"> | <img src="docs/shots/phone-casting.png" width="240" alt="Casting"> |
+
+The phone and TV screenshots come from the Android emulator. The Mac one is the real app.
 
 ## Downloads
 
@@ -73,13 +104,31 @@ Get the files from the [Releases page](https://github.com/eketeUg/beam/releases/
 3. Install `Beam-phone.apk` on your phone.
 4. Put the phone and the Mac on the same Wi-Fi.
 5. Open Beam on the phone. Your Mac shows up as a card. Tap it.
-6. Allow the screen-capture prompt. The phone screen appears on the Mac, fullscreen.
+6. The first time, the phone asks for the **pairing code**. Type the 8-character code shown on the Mac, for example `K7QM-2WXD`.
+7. Allow the screen-capture prompt (choose **Share entire screen**). The phone screen appears on the Mac, fullscreen.
+
+Next time, step 6 is skipped: the phone remembers the Mac.
 
 **Cast to a TV or monitor**
 
 1. Plug an Android TV stick or box into the TV's HDMI port. Install `Beam-TV.apk` on it.
-2. Open **Beam TV**. It shows a welcome screen with its name and IP address.
-3. On the phone, open Beam and tap the TV card.
+2. Open **Beam TV**. It shows its name, IP address and a pairing code.
+3. On the phone, open Beam and tap the TV card. Type the pairing code the first time.
+
+## Pairing
+
+A screen only shows video from phones that paired with it. You pair once per phone and screen.
+
+1. The Mac or TV shows a **pairing code** on its welcome screen, like `K7QM-2WXD`. It has 8 characters and never uses 0, O, 1, I, L or U, so it is easy to read across a room.
+2. On the phone, tap the screen's card. Beam asks for the code. Type it (dashes and lowercase are fine) and tap **Pair and cast**.
+3. Both sides save a secret key. From now on the phone connects to that screen without a code.
+
+Rules that keep it safe:
+
+- **A code works once.** After a phone pairs, the screen shows a new code.
+- **Three wrong tries change the code.** Guessing does not work: there are about 650 billion codes.
+- **The code never travels over the network.** Each side proves it knows the code without sending it (see [How pairing works](#how-pairing-works)).
+- **Forgetting a phone:** reinstalling or clearing data on either side removes the saved key. The phone then asks for the code again.
 
 ## The three apps
 
@@ -111,7 +160,7 @@ The receiver for a Mac. Same job as Beam TV. It opens fullscreen on the screen y
 
 ### USB cable mode in detail
 
-USB mode uses `adb reverse`, which makes the phone's own `127.0.0.1:5555` point to the Mac's port 5555. The stream then runs over the cable.
+USB mode uses `adb reverse`, which makes the phone's own `127.0.0.1:47555` point to the Mac's port 47555. The stream then runs over the cable, still encrypted.
 
 1. On the phone: Settings, About phone, tap **Build number** 7 times. Then Settings, Developer options, turn on **USB debugging**.
 2. Plug the phone into the Mac. Tap **Allow** on the phone.
@@ -165,11 +214,13 @@ The phone keeps playing sound too. Turn the phone volume down if you only want s
 Start the app from Terminal to pick a monitor or port:
 
 ```sh
-"/Applications/Beam Receiver.app/Contents/MacOS/BeamReceiver" --screen 1 --port 5555
+"/Applications/Beam Receiver.app/Contents/MacOS/BeamReceiver" --screen 1
 ```
 
 - `--screen N` opens on screen number N. The app prints the list (`screen 0: ...`, `screen 1: ...`) when it starts. 0 is the main screen.
-- `--port N` listens on another port (default 5555). The phone app uses 5555, so only change this for testing.
+- `--windowed` starts in a window instead of fullscreen.
+- `--port N` listens on another port (default 47555). The phone app uses 47555, so only change this for testing.
+- `--headless` runs without a window and prints the pairing code and what it receives. Used by the tests.
 
 ## Requirements
 
@@ -211,7 +262,16 @@ Pick one way:
 Both devices must be on the same Wi-Fi network. Some routers block devices from talking to each other (called client isolation, AP isolation, or a "guest network"). Turn it off, or use **Enter address by hand**, or USB mode. On the Mac, check that Beam Receiver is open and that macOS Firewall is not blocking it.
 
 **It says "Could not connect".**
-The receiver app must be open and showing its welcome screen. Check the IP address on that screen. A VPN on the phone or Mac can break local connections, so turn it off.
+The receiver app must be open and showing its welcome screen. Check the IP address on that screen. A VPN on the phone or Mac can break local connections, so turn it off. On the Mac, if the welcome screen says *Can't listen on port 47555*, another Beam Receiver is already open: quit it.
+
+**It says "Wrong pairing code".**
+Type the code exactly as the screen shows it now. After 3 wrong tries the screen picks a new code, so look again.
+
+**It asks for the pairing code again, though I paired before.**
+One side forgot the key: the app was reinstalled, its data was cleared, or it is a new version from a different build. Type the code once more.
+
+**Casting stops at once with "video encoder refused the settings".**
+Your phone's video encoder rejected Beam's settings, even after Beam retried with simpler ones. Please open an issue with your phone model and Android version.
 
 **The picture works but there is no sound.**
 Look at the line under "Casting to" on the phone:
@@ -241,7 +301,7 @@ Turn on USB debugging, plug in, and accept the prompt on the phone. Run `adb dev
 
 - **Protected content is black and silent.** Apps that set Android's secure flag (Netflix, Prime Video, Disney+, most banking apps) cannot be captured. This is by design in Android.
 - **Sound capture depends on the app.** Apps may opt out of audio capture. YouTube, local players, games and music apps normally work.
-- **One phone at a time.** A new phone connecting replaces the old one on the TV.
+- **One phone at a time.** A new paired phone connecting replaces the old one on the screen.
 - **Wi-Fi only on the same network.** There is no internet relay.
 - **Debug-signed Android builds.** Not on Google Play yet.
 - **Mac app is not notarized.** Needs the right-click, Open step.
@@ -250,40 +310,68 @@ Turn on USB debugging, plug in, and accept the prompt on the phone. Run `adb dev
 ## Privacy and security
 
 - Beam sends video and sound **directly** between your devices. There is no server, account, analytics or advertising.
-- The stream is **not encrypted and not authenticated** in this version. Anyone on the same network who knows the receiver's address could send video to your receiver, and someone who can sniff your network could watch the stream. Use only on networks you trust. Do not use on public Wi-Fi. USB mode keeps everything on the cable.
+- **Every stream is encrypted** with AES-256-GCM, using a fresh key for each connection. Someone watching your Wi-Fi sees only noise.
+- **Only paired phones can cast.** A receiver refuses a phone that never typed its pairing code. A phone refuses a receiver that cannot prove it knows the code or the saved key, so a fake "MacBook Pro" on the network cannot trick it.
+- **Changed packets are refused.** Each packet carries an authentication tag and a counter. A changed, replayed or reordered packet ends the connection.
+- The saved keys live in the app's private storage. Android backup is off for both apps, so keys are not copied to the cloud.
 - Android shows its own screen-capture prompt and a notification for the whole time Beam is casting. You can stop from the notification shade or from the app.
 - Beam asks for the **Microphone** permission only because Android requires it for capturing sound from other apps (`AudioPlaybackCapture`). Beam does not open the microphone.
-- Encryption and a pairing code are on the [roadmap](#roadmap).
+
+What it does **not** protect against:
+
+- Someone who sees your pairing code (on the TV across the room) at the same moment you pair, and pairs a phone first. After you pair, the code changes, so this window is short.
+- A phone or Mac that is already compromised.
+- The receivers do not hide that they exist: anyone on the network can see "Beam - MacBook Pro" in the list, but cannot cast to it.
+
+This design has not had an outside security review yet. Please report problems privately (see [Contributing](#contributing)).
+
+### How pairing works
+
+The phone and the receiver run one handshake on every connection:
+
+1. Each side makes a one-time **P-256 key pair** and they swap public keys (ECDH). This gives both sides the same secret that no one watching can compute.
+2. Each side mixes that secret with either the **pairing code** (first time) or the **saved key** (later), using HKDF-SHA256 and a hash of everything sent so far.
+3. The phone sends an HMAC-SHA256 proof. The receiver checks it and sends its own proof back. Neither proof reveals the code. A wrong code gives a wrong proof, and nothing else leaks.
+4. Both sides derive the **session key** for AES-256-GCM. After a code pairing they also derive the **saved key** that skips the code next time.
+
+Because the ECDH secret is new every time, a recorded session cannot be decrypted later, even by someone who learns the pairing code afterwards.
 
 ## How it works
 
 ```
- PHONE (Beam)                                      RECEIVER (Mac or TV)
- ------------                                      --------------------
+ PHONE (Beam)                                        RECEIVER (Mac or TV)
+ ------------                                        --------------------
  MediaProjection  --> screen frames
         |
- MediaCodec (H.264 encoder, hardware)   ---- TCP :5555 ---->  parse packets
-        |                                                         |
- AudioPlaybackCapture --> PCM 48k stereo ---- same socket --->  video: hardware H.264 decoder
-                                                                  audio: PCM player
-                                                                  |
- NsdManager  <---- Bonjour (_beam._tcp) ----  advertises itself   fullscreen display
+ MediaCodec (H.264 encoder, hardware)
+        |
+ AudioPlaybackCapture --> PCM 48k stereo
+        |
+ pairing handshake  <------ TCP :47555 ------>  pairing handshake
+ AES-256-GCM seal   ------- same socket ----->  AES-256-GCM open
+                                                    |
+                                                 video: hardware H.264 decoder
+                                                 audio: PCM player
+                                                    |
+ NsdManager  <---- Bonjour (_beam._tcp) ----   advertises itself, fullscreen display
 ```
 
 - **Capture.** `MediaProjection` gives a virtual display. Its surface is the input of a hardware H.264 `MediaCodec` encoder, so frames never pass through the CPU.
 - **Rotation.** The service watches the screen size. When it changes, it builds a new encoder at the new size and points the same virtual display at it. The new stream starts with fresh SPS/PPS headers, and the receiver rebuilds its decoder.
+- **Encoder fallback.** If a phone's encoder refuses the low-latency options, Beam retries with only the required settings.
 - **Audio.** `AudioRecord` with an `AudioPlaybackCaptureConfiguration` reads what other apps play, as raw 16-bit PCM, in 20 ms chunks.
-- **Transport.** One TCP connection carries both streams. `TCP_NODELAY` is on. The receiver drops audio or video when it falls behind, to stay live instead of building up delay.
+- **Transport.** One TCP connection carries the handshake and both streams. `TCP_NODELAY` is on. The receiver drops audio or video when it falls behind, to stay live instead of building up delay.
+- **Crypto.** Android uses the platform's `javax.crypto` (shared code in `android/core`). The Mac uses Apple's CryptoKit. No crypto library is bundled.
 - **Finding screens.** Receivers register a Bonjour/mDNS service `_beam._tcp`. The phone uses Android's `NsdManager` to find it.
 - **Mac playback.** Annex-B H.264 is converted to AVCC sample buffers and shown through `AVSampleBufferDisplayLayer` with "display immediately" set. Audio goes through `AVAudioEngine`.
 - **TV playback.** `MediaCodec` decodes straight into a `SurfaceView`. `AudioTrack` plays the sound on its own thread so audio never blocks video.
-- **USB.** `adb reverse tcp:5555 tcp:5555` makes the phone's localhost point to the Mac.
+- **USB.** `adb reverse tcp:47555 tcp:47555` makes the phone's localhost point to the Mac.
 
 ## The wire protocol
 
-Simple on purpose, so you can write your own receiver (Linux, Windows, a Raspberry Pi) in an afternoon.
+Version 2. Simple on purpose, so you can write your own receiver (Linux, Windows, a Raspberry Pi). `android/core` is the reference code.
 
-Everything flows from the phone to the receiver over one TCP connection to port **5555**. Each packet:
+One TCP connection to port **47555**. Every message is a frame:
 
 ```
 +----------------+----------+---------------------+
@@ -291,20 +379,50 @@ Everything flows from the phone to the receiver over one TCP connection to port 
 +----------------+----------+---------------------+
 ```
 
-`length` counts the type byte plus the payload.
+`length` counts the type byte plus the payload. Frames larger than 8,000,000 bytes are refused.
 
-| type | payload |
+### Handshake
+
+| Step | Type | Direction | Payload |
+|---|---|---|---|
+| HELLO | `0x20` | phone to receiver | version `2` (1 byte), phone id (16), phone public key (65, uncompressed P-256) |
+| SERVER_HELLO | `0x21` | receiver to phone | receiver id (16), receiver public key (65), nonce (16), knows-this-phone flag (1) |
+| AUTH | `0x22` | phone to receiver | mode (1: `0` = pairing code, `1` = saved key), proof (32) |
+| ACCEPT | `0x23` | receiver to phone | proof (32) |
+| REJECT | `0x24` | receiver to phone | reason (1: `1` wrong code, `2` unknown phone, `4` wrong version) |
+
+Key schedule (all HKDF-SHA256, 32-byte output; `‖` means joined):
+
+```
+T        = SHA-256("beam2" ‖ phoneId ‖ receiverId ‖ phonePub ‖ receiverPub ‖ nonce)
+shared   = ECDH(P-256)
+secret   = pairing code as ASCII (mode 0)  or  saved key (mode 1)
+auth     = HKDF(ikm = secret ‖ shared, salt = T, info = "beam auth v2")
+proofC   = HMAC-SHA256(auth, "C" ‖ T)        phone's proof
+proofS   = HMAC-SHA256(auth, "S" ‖ T)        receiver's proof
+session  = HKDF(ikm = auth, salt = T, info = "beam session v2")
+savedKey = HKDF(ikm = auth, salt = T, info = "beam ltk v2")   (mode 0 only)
+```
+
+A phone may hang up right after SERVER_HELLO. The app does this to learn whether it is already paired before asking for a code.
+
+### Media
+
+After ACCEPT, every frame payload is `AES-256-GCM(session, nonce, plaintext, aad = type byte)`, with a 16-byte tag at the end. The nonce is 4 zero bytes then a 64-bit big-endian counter that starts at 0 and goes up by one for every frame the phone sends.
+
+| type | plaintext |
 |---|---|
-| `0` | H.264, Annex-B (start codes `00 00 00 01`). Key frames carry SPS and PPS in front. |
+| `0` | H.264, Annex-B (start codes `00 00 00 01`). The first frame carries SPS and PPS. Key frames may repeat them. |
 | `1` | Raw PCM, 16-bit little-endian, 48000 Hz, 2 channels, interleaved. 3840 bytes = 20 ms. |
 
 Rules for receivers:
 
+- If a frame fails to decrypt, close the connection.
 - Read SPS (NAL type 7) and PPS (type 8) from the stream. If they change, rebuild the decoder. This is how rotation works.
-- Decode on key frames first. A new connection starts with a key frame.
 - Drop old audio instead of queueing it, to stay in sync.
+- Show a new pairing code after each successful code pairing, and after 3 wrong codes.
 
-Discovery: advertise a Bonjour service of type `_beam._tcp` on port 5555. The service name is shown on the phone.
+Discovery: advertise a Bonjour service of type `_beam._tcp` on port 47555. The service name is shown on the phone. A name with "TV" in it gets a TV icon.
 
 ## Project layout
 
@@ -313,26 +431,37 @@ beam/
 |-- README.md
 |-- LICENSE
 |-- usb.sh                       USB mode: adb reverse
-|-- docs/icon.png                logo
-|-- mac/                         Beam Receiver (Swift, AppKit, no dependencies)
+|-- .github/workflows/build.yml  CI: tests, builds, releases
+|-- docs/
+|   |-- icon.png                 logo
+|   `-- shots/                   README screenshots and the scripts that take them
+|-- mac/                         Beam Receiver (Swift, AppKit, CryptoKit, no dependencies)
 |   |-- Sources/CastReceiver/
-|   |   |-- main.swift           window, welcome screen, TCP server, keys
+|   |   |-- main.swift           window, welcome screen, pairing code, TCP server, keys
+|   |   |-- Secure.swift         handshake, pairing store, AES-GCM
 |   |   |-- H264Feeder.swift     Annex-B to CMSampleBuffer, display layer
 |   |   `-- AudioPlayer.swift    PCM playback with AVAudioEngine
-|   |-- make_app.sh              builds "Beam Receiver.app"
+|   |-- make_app.sh              builds the universal "Beam Receiver.app"
 |   |-- make_icon.py             draws the icon, makes Beam.icns
-|   `-- Beam.icns
+|   |-- snapshot.sh              saves the welcome screen as a PNG
+|   `-- test_interop.sh          Swift receiver vs Kotlin phone test
 `-- android/                     Gradle project (Kotlin, no libraries)
+    |-- core/                    shared protocol: crypto, handshake, frames (plain JVM)
+    |   `-- src/main/kotlin/dev/cast/core/
+    |       |-- Crypto.kt                constants, HKDF, ECDH, AES-GCM channel
+    |       |-- Handshake.kt             phone side and receiver side
+    |       `-- Dev.kt                   self-test and a fake phone for tests
     |-- app/                     Beam (phone sender)
     |   `-- src/main/java/dev/cast/
-    |       |-- MainActivity.kt          screen list, casting card, logo screen
-    |       |-- CastService.kt           capture, encode, send, rotation, audio
+    |       |-- MainActivity.kt          screen list, pairing dialog, casting card, logo screen
+    |       |-- CastService.kt           handshake, capture, encode, encrypt, rotation, audio
+    |       |-- Keys.kt                  phone id and saved keys
     |       |-- SecondScreenActivity.kt  HDMI second-screen player
     |       |-- RingsView.kt             animated rings
     |       `-- Ui.kt                    colors, cards, buttons
     `-- tv/                      Beam TV (receiver)
         `-- src/main/java/dev/cast/tv/
-            |-- TvActivity.kt            server, decoder, audio, welcome screen
+            |-- TvActivity.kt            server, pairing, decoder, audio, welcome screen
             `-- RingsView.kt
 ```
 
@@ -346,7 +475,7 @@ Needs Xcode command line tools (`xcode-select --install`).
 
 ```sh
 cd mac
-./make_app.sh           # builds "Beam Receiver.app"
+./make_app.sh           # builds "Beam Receiver.app" (Apple silicon + Intel)
 open "Beam Receiver.app"
 ```
 
@@ -365,9 +494,31 @@ Or open the `android/` folder in Android Studio and press Run.
 
 If `services.gradle.org` is blocked on your network, download the Gradle distribution from another mirror, unpack it, and in Android Studio use Settings, Build Tools, Gradle, **Use Gradle from: Specified location**.
 
+## Tests and CI
+
+| Test | Command | Checks |
+|---|---|---|
+| Protocol self-test | `cd android && gradle :core:run --args=selftest` | probe, missing code, wrong code, pairing, 5 encrypted packets, resume with saved key, stale key, tampered packet |
+| Interop | `sh mac/test_interop.sh` | the real Swift receiver against the Kotlin phone code: wrong code, pairing, decrypting video and audio, refusing a tampered packet, code change, resume |
+
+[GitHub Actions](.github/workflows/build.yml) runs both tests on every push and pull request. It also builds both APKs and the universal Mac app, and keeps them as downloadable build artifacts.
+
+**Make a release:** push a tag that starts with `v`.
+
+```sh
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+CI then publishes a GitHub Release with `Beam-phone.apk`, `Beam-TV.apk` and `Beam-Receiver-mac.zip`.
+
+CI builds are signed with a CI debug key, which differs from a local debug key. To move between a local build and a CI build of the same app, uninstall the old one first.
+
 ## Roadmap
 
-- [ ] Encrypted stream and a pairing code (first priority)
+- [x] Encrypted stream and a pairing code
+- [x] Automatic builds and releases
+- [ ] "Forget this screen" and a list of paired phones on the receiver
 - [ ] Notification buttons for pause, mute and stop
 - [ ] Windows and Linux receivers
 - [ ] Choose quality (resolution, frame rate, bit rate) in the phone app
@@ -380,6 +531,8 @@ If `services.gradle.org` is blocked on your network, download the Gradle distrib
 ## Contributing
 
 Issues and pull requests are welcome. Please include your phone model, Android version, receiver type, and the exact message you see when you report a bug. Keep the code free of third-party dependencies unless there is a strong reason.
+
+**Security problems:** please do not open a public issue. Use [private vulnerability reporting](https://github.com/eketeUg/beam/security/advisories/new) instead.
 
 ## License
 

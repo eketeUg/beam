@@ -22,6 +22,13 @@ import android.media.projection.MediaProjectionManager
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.Display
+import dev.cast.core.AuthException
+import dev.cast.core.ClientHandshake
+import dev.cast.core.Crypto
+import dev.cast.core.Frames
+import dev.cast.core.NeedsCode
+import dev.cast.core.SecureChannel
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -36,6 +43,7 @@ class CastService : Service() {
     private var display: VirtualDisplay? = null
     private var socket: Socket? = null
     private var out: DataOutputStream? = null
+    private var channel: SecureChannel? = null
     private val lock = Any()
     @Volatile private var running = false
 
@@ -61,6 +69,7 @@ class CastService : Service() {
 
         val data = intent?.getParcelableExtra<Intent>("data") ?: return stopNow()
         val ip = intent.getStringExtra("ip") ?: return stopNow()
+        val code = intent.getStringExtra("pair")
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = mpm.getMediaProjection(intent.getIntExtra("code", 0), data)
         projection?.registerCallback(object : MediaProjection.Callback() {
@@ -70,7 +79,7 @@ class CastService : Service() {
         active = true; lastError = null
         target = intent.getStringExtra("name") ?: ip
         running = true
-        thread(name = "cast-main") { runCast(ip) }
+        thread(name = "cast-main") { runCast(ip, code) }
         return START_NOT_STICKY
     }
 
@@ -79,10 +88,9 @@ class CastService : Service() {
     private fun send(type: Int, bytes: ByteArray, len: Int) {
         synchronized(lock) {
             val o = out ?: return
-            o.writeInt(len + 1)
-            o.writeByte(type)
-            o.write(bytes, 0, len)
-            o.flush()
+            val ch = channel ?: return
+            // Sealing and writing in one lock keeps packet numbers in order.
+            Frames.write(o, type, ch.seal(type, bytes, len))
         }
     }
 
@@ -95,16 +103,31 @@ class CastService : Service() {
         return intArrayOf((dm.widthPixels * scale).toInt() and 1.inv(), (dm.heightPixels * scale).toInt() and 1.inv(), dm.densityDpi)
     }
 
-    private fun runCast(ip: String) {
+    private fun runCast(ip: String, code: String?) {
         try {
             val s = Socket()
-            s.connect(InetSocketAddress(ip, 5555), 5000)
+            s.connect(InetSocketAddress(ip, dev.cast.core.Proto.PORT), 5000)
             s.tcpNoDelay = true
+            s.soTimeout = 8000           // handshake must be quick
             socket = s
-            out = DataOutputStream(s.getOutputStream().buffered(1 shl 16))
+            val inp = DataInputStream(s.getInputStream().buffered())
+            val o = DataOutputStream(s.getOutputStream().buffered(1 shl 16))
+            val res = ClientHandshake.run(inp, o, Keys.phoneId(this), code, { Keys.saved(this, it) }, false)
+            res.newSavedKey?.let { Keys.save(this, Crypto.hex(res.receiverId), it) }
+            s.soTimeout = 0
+            channel = res.channel
+            out = o
             startAudio()
             // One session per screen size. Rotation ends a session and starts the next.
             while (running) videoSession()
+        } catch (e: NeedsCode) {
+            Keys.forget(this, e.receiverIdHex)
+            lastError = "Pairing needed. Tap the screen again and enter the code shown on it."
+        } catch (e: AuthException) {
+            lastError = "Wrong pairing code. Check the code on the screen and try again."
+        } catch (e: EncoderError) {
+            lastError = "This phone's video encoder refused the settings. Please report your phone model."
+            e.printStackTrace()
         } catch (e: Exception) {
             if (running) lastError = "Could not connect. Is the other screen open, on the same Wi-Fi?"
             e.printStackTrace()
@@ -112,6 +135,8 @@ class CastService : Service() {
             stopSelf()
         }
     }
+
+    private class EncoderError(cause: Throwable) : Exception(cause)
 
     private fun videoSession() {
         val (w, h, dpi) = screenSize().let { Triple(it[0], it[1], it[2]) }
@@ -125,7 +150,20 @@ class CastService : Service() {
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
         }
         val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        try {
+            enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: IllegalArgumentException) {
+            // Some encoders reject optional keys. Retry with only the required ones.
+            enc.reset()
+            fmt.removeKey(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES)
+            fmt.removeKey(MediaFormat.KEY_LATENCY)
+            try {
+                enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (e2: Exception) {
+                enc.release()
+                throw EncoderError(e2)
+            }
+        }
         val surface = enc.createInputSurface()
         enc.start()
         val d = display

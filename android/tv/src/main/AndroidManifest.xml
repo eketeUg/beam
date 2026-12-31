@@ -10,6 +10,7 @@
 
     <application
         android:label="Beam TV"
+        android:allowBackup="false"
         android:icon="@drawable/ic_beam"
         android:banner="@drawable/banner"
         android:theme="@style/BeamTheme"

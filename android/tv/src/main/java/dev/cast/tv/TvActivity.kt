@@ -20,7 +20,12 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.cast.core.AuthException
+import dev.cast.core.Crypto
+import dev.cast.core.Frames
+import dev.cast.core.ServerAuth
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -29,13 +34,18 @@ import kotlin.concurrent.thread
 
 /**
  * Cast receiver for a TV box, stick or any Android device on an HDMI screen.
- * Listens on TCP 5555, advertises itself by Bonjour, plays video (H.264) and audio (PCM).
+ * Listens on TCP 47555, advertises itself by Bonjour, plays video (H.264) and audio (PCM).
  * Packet: [u32 length][u8 type][payload]. type 0 = H.264 Annex-B, 1 = PCM 48k s16 stereo.
  */
 class TvActivity : Activity() {
     private lateinit var surfaceView: SurfaceView
     private lateinit var status: TextView
-    private lateinit var overlay: LinearLayout
+    private lateinit var overlay: FrameLayout
+    private lateinit var content: LinearLayout
+    private lateinit var codeView: TextView
+    private lateinit var auth: ServerAuth
+    @Volatile private var code = Crypto.newCode()
+    private var badTries = 0
     @Volatile private var surface: Surface? = null
     @Volatile private var server: ServerSocket? = null
     @Volatile private var current: Socket? = null
@@ -46,13 +56,22 @@ class TvActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val prefs = getSharedPreferences("beam_tv", MODE_PRIVATE)
+        val receiverId = prefs.getString("receiver_id", null)?.let { Crypto.unhex(it) }
+            ?: Crypto.random(16).also { prefs.edit().putString("receiver_id", Crypto.hex(it)).apply() }
+        auth = ServerAuth(receiverId,
+            { prefs.getString("p_$it", null)?.let { k -> Crypto.unhex(k) } },
+            { code },
+            { if (++badTries >= 3) { newCode() } })
         surfaceView = SurfaceView(this)
         val sp = resources.displayMetrics.density
         fun tv(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
             text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER
             if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
-        status = tv("Ready to receive", 28f, 0xFF4F8CFF.toInt())
+        status = tv("Ready to receive", 26f, 0xFF4F8CFF.toInt()).apply { maxLines = 2 }
+        // Show only the first address: one line is enough to find it.
+        val ip = localIps().substringBefore(" /")
         val logoImg = android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_beam) }
         // Logo breathes gently; rings spread out behind it.
         android.animation.ObjectAnimator.ofPropertyValuesHolder(
@@ -67,24 +86,46 @@ class TvActivity : Activity() {
             addView(RingsView(context), FrameLayout.LayoutParams(-1, -1))
             addView(logoImg, FrameLayout.LayoutParams((130 * sp).toInt(), (130 * sp).toInt(), Gravity.CENTER))
         }
-        val chip = tv("${Build.MODEL}   \u2022   ${localIps()}", 20f, 0xFF9AA6C4.toInt()).apply {
+        val chip = tv("${Build.MODEL}   \u2022   $ip", 20f, 0xFF9AA6C4.toInt()).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xFF161D33.toInt()); cornerRadius = 40 * sp
             }
             setPadding((28 * sp).toInt(), (10 * sp).toInt(), (28 * sp).toInt(), (10 * sp).toInt())
         }
-        overlay = LinearLayout(this).apply {
+        // TV layout: brand on the left, pairing on the right.
+        val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            addView(logo, LinearLayout.LayoutParams((240 * sp).toInt(), (240 * sp).toInt()))
+            addView(tv("Beam", 56f, Color.WHITE, true))
+            addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (4 * sp).toInt() })
+            addView(chip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (22 * sp).toInt() })
+        }
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(codeCard(sp))
+            addView(tv("Open Beam on your phone\nand choose this screen", 18f, 0xFF9AA6C4.toInt()),
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = (22 * sp).toInt() })
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(left, LinearLayout.LayoutParams((480 * sp).toInt(), -2))
+            addView(right, LinearLayout.LayoutParams((440 * sp).toInt(), -2).apply { marginStart = (60 * sp).toInt() })
+        }
+        // Designed at a fixed 1000 x 560 dp, then scaled down to fit any screen. Never grows.
+        val designW = (1000 * sp).toInt()
+        val designH = (560 * sp).toInt()
+        overlay = FrameLayout(this).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xFF0B1020.toInt(), 0xFF1B2A4A.toInt()))
-            addView(logo, LinearLayout.LayoutParams((340 * sp).toInt(), (340 * sp).toInt()))
-            addView(tv("Beam", 64f, Color.WHITE, true))
-            addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * sp).toInt() })
-            addView(chip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (28 * sp).toInt() })
-            addView(tv("Open Beam on your phone and choose this screen", 18f, 0xFF9AA6C4.toInt()),
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = (22 * sp).toInt() })
+            addView(content, FrameLayout.LayoutParams(designW, designH, Gravity.CENTER))
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val s = minOf(1f, v.width * 0.94f / designW, v.height * 0.94f / designH)
+                if (content.scaleX != s) { content.scaleX = s; content.scaleY = s }
+            }
         }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -126,7 +167,7 @@ class TvActivity : Activity() {
         val info = NsdServiceInfo().apply {
             serviceName = "Beam TV - " + Build.MODEL
             serviceType = "_beam._tcp."
-            port = 5555
+            port = dev.cast.core.Proto.PORT
         }
         val l = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(i: NsdServiceInfo) {}
@@ -136,6 +177,32 @@ class TvActivity : Activity() {
         }
         reg = l
         m.registerService(info, NsdManager.PROTOCOL_DNS_SD, l)
+    }
+
+    private fun codeCard(sp: Float): LinearLayout {
+        fun t(text: String, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false) = TextView(this).apply {
+            this.text = text; textSize = size; setTextColor(color); gravity = Gravity.CENTER
+            if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
+            if (mono) typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+        }
+        codeView = t(Crypto.prettyCode(code), 44f, Color.WHITE, mono = true)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF161D33.toInt()); cornerRadius = 20 * sp
+            }
+            setPadding((40 * sp).toInt(), (16 * sp).toInt(), (40 * sp).toInt(), (16 * sp).toInt())
+            addView(t("PAIRING CODE", 13f, 0xFF9AA6C4.toInt(), bold = true))
+            addView(codeView)
+            addView(t("Type it on your phone the first time. After that it connects by itself.", 14f, 0xFF9AA6C4.toInt()))
+        }
+    }
+
+    /** A code works once, and changes after 3 wrong tries. */
+    private fun newCode() {
+        code = Crypto.newCode(); badTries = 0
+        runOnUiThread { codeView.text = Crypto.prettyCode(code) }
     }
 
     private fun setStatus(t: String) = runOnUiThread {
@@ -152,8 +219,11 @@ class TvActivity : Activity() {
     /** Text slides up and fades in, one after another, when the welcome screen starts. */
     private fun introAnimation() {
         val sp = resources.displayMetrics.density
-        for (i in 0 until overlay.childCount) {
-            val v = overlay.getChildAt(i)
+        val parts = (0 until content.childCount).flatMap { c ->
+            val col = content.getChildAt(c) as LinearLayout
+            (0 until col.childCount).map { col.getChildAt(it) }
+        }
+        for ((i, v) in parts.withIndex()) {
             v.alpha = 0f
             v.translationY = 28 * sp
             v.animate().alpha(1f).translationY(0f).setStartDelay(150L * i).setDuration(600)
@@ -163,12 +233,17 @@ class TvActivity : Activity() {
 
     private fun serve() {
         try {
-            val ss = ServerSocket(5555)
+            // reuseAddress: a restarted app can take the port back at once.
+            val ss = ServerSocket()
+            ss.reuseAddress = true
+            var tries = 0
+            while (true) {
+                try { ss.bind(java.net.InetSocketAddress(dev.cast.core.Proto.PORT)); break }
+                catch (e: java.net.BindException) { if (++tries > 10) throw e; Thread.sleep(500) }
+            }
             server = ss
             while (alive) {
                 val s = ss.accept()
-                current?.close()          // newest phone wins
-                current = s
                 thread(name = "tv-conn") { handle(s) }
             }
         } catch (e: Exception) {
@@ -178,24 +253,36 @@ class TvActivity : Activity() {
 
     private fun handle(s: Socket) {
         s.tcpNoDelay = true
-        setStatus("")
-        val input = DataInputStream(s.getInputStream().buffered(1 shl 16))
-        val dec = Decoder()
-        val audio = AudioOut()
+        s.soTimeout = 6000                 // a phone must finish the handshake quickly
+        var dec: Decoder? = null
+        var audio: AudioOut? = null
+        var mine = false
         try {
-            while (alive && !s.isClosed) {
-                val len = input.readInt()
-                if (len < 1 || len > 8_000_000) break
-                val type = input.readUnsignedByte()
-                val payload = ByteArray(len - 1)
-                input.readFully(payload)
-                if (type == 0) dec.feed(payload) else if (type == 1) audio.feed(payload)
+            val input = DataInputStream(s.getInputStream().buffered(1 shl 16))
+            val out = DataOutputStream(s.getOutputStream().buffered(1 shl 12))
+            val r = auth.serve(input, out)  // throws if the phone only probed or failed the check
+            s.soTimeout = 0
+            r.newSavedKey?.let {
+                getSharedPreferences("beam_tv", MODE_PRIVATE).edit().putString("p_${r.phoneIdHex}", Crypto.hex(it)).apply()
+                newCode()                   // a code works once
             }
+            current?.close()                // newest phone wins
+            current = s
+            mine = true
+            setStatus("")
+            dec = Decoder()
+            audio = AudioOut()
+            while (alive && !s.isClosed) {
+                val (type, enc) = Frames.read(input)
+                val plain = r.channel.open(type, enc)   // throws if the packet was changed: connection ends
+                if (type == 0) dec.feed(plain) else if (type == 1) audio.feed(plain)
+            }
+        } catch (_: AuthException) {
         } catch (_: Exception) {
         } finally {
-            dec.release(); audio.release()
+            dec?.release(); audio?.release()
             try { s.close() } catch (_: Exception) {}
-            if (current === s) setStatus("Disconnected. Ready for the next cast.")
+            if (mine && current === s) { current = null; setStatus("Disconnected. Ready for the next cast.") }
         }
     }
 

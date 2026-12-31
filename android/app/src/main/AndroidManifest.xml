@@ -10,6 +10,7 @@
 
     <application
         android:label="Beam"
+        android:allowBackup="false"
         android:icon="@drawable/ic_beam"
         android:theme="@style/BeamTheme"
         android:usesCleartextTraffic="true">
