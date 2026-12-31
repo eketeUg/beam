@@ -83,16 +83,19 @@ jobs:
           swiftc -O mac/Sources/CastReceiver/*.swift -o mac/build/BeamTest
           CLIENT="$PWD/test-client/bin/core" sh mac/test_interop.sh mac/build/BeamTest
 
-      - name: Zip
+      - name: Zip and DMG
         working-directory: mac
         run: |
           mkdir -p ../out
           ditto -c -k --keepParent "Beam Receiver.app" ../out/Beam-Receiver-mac.zip
+          ./make_dmg.sh ../out/Beam.dmg
 
       - uses: actions/upload-artifact@v4
         with:
           name: mac-app
-          path: out/Beam-Receiver-mac.zip
+          path: |
+            out/Beam-Receiver-mac.zip
+            out/Beam.dmg
           if-no-files-found: error
 
   release:
@@ -112,6 +115,12 @@ jobs:
         with:
           name: mac-app
           path: out
+
+      - name: Checksums (install.sh checks these)
+        working-directory: out
+        run: |
+          sha256sum Beam-phone.apk Beam-TV.apk Beam-Receiver-mac.zip Beam.dmg > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Create or update the release
         env:
